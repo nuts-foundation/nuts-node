@@ -108,7 +108,7 @@ jobs:
             ./run-tests.sh
 
       - name: package cleanup
-        uses: dataaxiom/ghcr-cleanup-action@d52806a0dc70b430571a37da1fde39733ffd640f # v1
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1
         continue-on-error: true # action doesn't fail when this step fails
         with:
           owner: nuts-foundation
