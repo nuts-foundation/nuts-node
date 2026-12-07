@@ -38,4 +38,5 @@ jobs:
           CR_CHARTS_DIR: charts
           CR_PAGES_BRANCH: gh-pages
           CR_SKIP_EXISTING: true
+          CR_SIGN_COMMITS: "true"
           CR_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
