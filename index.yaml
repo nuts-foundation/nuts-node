@@ -5,7 +5,7 @@ entries:
     appVersion: 0.0.1
     created: "2026-12-07T15:16:57.001296123Z"
     description: A NUTS node Helm chart for Kubernetes
-    digest: 1831838d75771f7598146fe010d27b12ebdcd20fa640d2adb96b2410baed1329
+    digest: c80359929881e530b6c8297100b310b881bd9185826158261058319b89680fe6
     name: nuts-node-chart
     type: application
     urls:
