@@ -3,6 +3,16 @@ entries:
   nuts-node-chart:
   - apiVersion: v2
     appVersion: 0.0.1
+    created: "2026-12-07T15:16:57.001296123Z"
+    description: A NUTS node Helm chart for Kubernetes
+    digest: 1831838d75771f7598146fe010d27b12ebdcd20fa640d2adb96b2410baed1329
+    name: nuts-node-chart
+    type: application
+    urls:
+    - https://github.com/nuts-foundation/nuts-node/releases/download/nuts-node-chart-0.0.10/nuts-node-chart-0.0.10.tgz
+    version: 0.0.10
+  - apiVersion: v2
+    appVersion: 0.0.1
     created: "2026-08-18T07:40:14.091878679Z"
     description: A NUTS node Helm chart for Kubernetes
     digest: b5c9a6a807a74ca236a4bb5fe2c8baac377060ac1de08e3a2655f00fd4f58f9d
@@ -91,4 +101,4 @@ entries:
     urls:
     - https://github.com/nuts-foundation/nuts-node/releases/download/nuts-node-chart-0.0.1/nuts-node-chart-0.0.1.tgz
     version: 0.0.1
-generated: "2026-08-18T07:40:14.092400975Z"
+generated: "2026-12-07T15:16:57.001316594Z"
