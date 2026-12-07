@@ -262,6 +262,25 @@ func TestAuth_CreateAccessToken(t *testing.T) {
 		assert.Equal(t, "expectedAT", response.AccessToken)
 	})
 
+	t.Run("kid does not match issuer (token request)", func(t *testing.T) {
+		testCtx := createContext(t)
+		otherKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		otherKeyID := "did:nuts:other#key-1"
+		testCtx.keyResolver.EXPECT().ResolveSigningKey(otherKeyID, gomock.Any()).Return(otherKey.Public(), nil).AnyTimes()
+
+		ctx := validContext()
+		ctx.jwtBearerToken.Remove(userIdentityClaim)
+		ctx.jwtBearerToken.Remove(vcClaim)
+		signTokenWithKeyAndHeaders(ctx, otherKey, otherKeyID, nil)
+
+		response, err := testCtx.oauthService.CreateAccessToken(testCtx.audit, services.CreateAccessTokenRequest{RawJwtBearerToken: ctx.rawJwtBearerToken})
+
+		assert.Nil(t, response)
+		require.NotNil(t, err)
+		assert.Equal(t, "invalid_request", string(err.Code))
+		assert.ErrorContains(t, err.Description, "does not match signing key DID")
+	})
+
 	t.Run("missing organization credential", func(t *testing.T) {
 		ctx := createContext(t)
 
@@ -338,6 +357,36 @@ func TestService_validateIssuer(t *testing.T) {
 		err := ctx.oauthService.validateIssuer(tokenCtx)
 		assert.EqualError(t, err, "requester has no trusted organization VC")
 	})
+	t.Run("kid does not match issuer", func(t *testing.T) {
+		ctx := createContext(t)
+
+		tokenCtx := validContext()
+		tokenCtx.kid = "did:nuts:other#key-1"
+
+		err := ctx.oauthService.validateIssuer(tokenCtx)
+		assert.EqualError(t, err, "jwt bearer token issuer ("+requesterDID.String()+") does not match signing key DID (did:nuts:other)")
+	})
+
+	t.Run("invalid kid", func(t *testing.T) {
+		ctx := createContext(t)
+
+		tokenCtx := validContext()
+		tokenCtx.kid = "not a DID URL"
+
+		err := ctx.oauthService.validateIssuer(tokenCtx)
+		assert.ErrorContains(t, err, "invalid jwt.issuer key ID")
+	})
+
+	t.Run("missing kid", func(t *testing.T) {
+		ctx := createContext(t)
+
+		tokenCtx := validContext()
+		tokenCtx.kid = ""
+
+		err := ctx.oauthService.validateIssuer(tokenCtx)
+		assert.EqualError(t, err, "invalid jwt.issuer key ID: invalid DID: input length is less than 7")
+	})
+
 	t.Run("unable to resolve key", func(t *testing.T) {
 		ctx := createContext(t)
 
