@@ -183,9 +183,11 @@ var v1AccessTokenProfile = &nutsCrypto.JWTProfile{
 // v1BearerTokenProfile defines JWT validation rules for v1 JWT bearer tokens (RFC003 §5.2.1).
 // aud is set by the builder (claimsFromRequest) to the authorization server endpoint and must
 // be present; the actual endpoint comparison still runs in validateAudience post-parse.
+// See RFC003 §5.2.1.3.
 var v1BearerTokenProfile = &nutsCrypto.JWTProfile{
 	RequiredClaims: []string{jwt.ExpirationKey, jwt.IssuedAtKey, jwt.IssuerKey, jwt.SubjectKey, jwt.AudienceKey},
 	MaxValidity:    BearerTokenMaxValidity * time.Second,
+	Validators:     []nutsCrypto.JWTValidator{nutsCrypto.IssuerKidValidator},
 }
 
 // Configure the service
@@ -495,6 +497,9 @@ func (s *authzServer) validateAuthorizationCredentials(context *validationContex
 // parseAndValidateJwtBearerToken validates the jwt signature and returns the containing claims
 func (s *authzServer) parseAndValidateJwtBearerToken(context *validationContext) error {
 	token, err := nutsCrypto.ParseJWT(context.rawJwtBearerToken, func(kid string) (crypto.PublicKey, error) {
+		if kid == "" {
+			return nil, errors.New("missing kid header")
+		}
 		context.kid = kid
 		return s.keyResolver.ResolveKeyByID(kid, nil, resolver.NutsSigningKeyType)
 	}, v1BearerTokenProfile.WithClockSkew(s.clockSkew), nil)
