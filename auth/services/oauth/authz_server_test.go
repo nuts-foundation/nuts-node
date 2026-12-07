@@ -265,6 +265,25 @@ func TestAuth_CreateAccessToken(t *testing.T) {
 		assert.Equal(t, "expectedAT", response.AccessToken)
 	})
 
+	t.Run("kid does not match issuer (token request)", func(t *testing.T) {
+		testCtx := createContext(t)
+		otherKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		otherKeyID := "did:nuts:other#key-1"
+		testCtx.keyResolver.EXPECT().ResolveKeyByID(otherKeyID, gomock.Any(), resolver.NutsSigningKeyType).Return(otherKey.Public(), nil).AnyTimes()
+
+		ctx := validContext(t)
+		ctx.jwtBearerToken.Remove(userIdentityClaim)
+		ctx.jwtBearerToken.Remove(vcClaim)
+		signTokenWithKeyAndHeaders(ctx, otherKey, otherKeyID, nil)
+
+		response, err := testCtx.oauthService.CreateAccessToken(testCtx.audit, services.CreateAccessTokenRequest{RawJwtBearerToken: ctx.rawJwtBearerToken})
+
+		assert.Nil(t, response)
+		require.NotNil(t, err)
+		assert.Equal(t, "invalid_request", string(err.Code))
+		assert.Contains(t, err.Description, "does not match signing key DID")
+	})
+
 	t.Run("missing organization credential", func(t *testing.T) {
 		ctx := createContext(t)
 
@@ -605,6 +624,26 @@ func TestService_parseAndValidateJwtBearerToken(t *testing.T) {
 		iss, _ := tokenCtx.jwtBearerToken.Issuer()
 		assert.Equal(t, requesterDID.String(), iss)
 		assert.Equal(t, requesterSigningKeyID, tokenCtx.kid)
+	})
+
+	t.Run("kid does not match issuer", func(t *testing.T) {
+		otherKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		otherKeyID := "did:nuts:other#key-1"
+		tokenCtx := validContext(t)
+		signTokenWithKeyAndHeaders(tokenCtx, otherKey, otherKeyID, nil)
+
+		ctx.keyResolver.EXPECT().ResolveKeyByID(otherKeyID, nil, resolver.NutsSigningKeyType).Return(otherKey.Public(), nil)
+
+		err := ctx.oauthService.parseAndValidateJwtBearerToken(tokenCtx)
+		assert.EqualError(t, err, "token issuer ("+requesterDID.String()+") does not match signing key DID (did:nuts:other)")
+	})
+
+	t.Run("missing kid", func(t *testing.T) {
+		tokenCtx := validContext(t)
+		signTokenWithKeyAndHeaders(tokenCtx, requesterSigningKey, "", nil)
+
+		err := ctx.oauthService.parseAndValidateJwtBearerToken(tokenCtx)
+		assert.EqualError(t, err, "missing kid header")
 	})
 
 	t.Run("valid token with clock diff", func(t *testing.T) {
