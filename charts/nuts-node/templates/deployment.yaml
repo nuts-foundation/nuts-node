@@ -22,7 +22,7 @@ spec:
       labels:
         {{- include "chart.selectorLabels" . | nindent 8 }}
         {{- with .Values.podLabels }}
-          {{ toYaml . | indent 8 }}
+          {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
       volumes:
