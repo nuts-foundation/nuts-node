@@ -356,6 +356,15 @@ func (s *authzServer) validateIssuer(vContext *validationContext) error {
 		vContext.requester = requester
 	}
 
+	// See RFC003 §5.2.1.3.
+	kidDID, err := resolver.GetDIDFromURL(vContext.kid)
+	if err != nil {
+		return fmt.Errorf(errInvalidIssuerKeyFmt, err)
+	}
+	if !kidDID.Equals(*vContext.requester) {
+		return fmt.Errorf("jwt bearer token issuer (%s) does not match signing key DID (%s)", vContext.requester, kidDID)
+	}
+
 	validationTime, _ := vContext.jwtBearerToken.IssuedAt()
 	metadata := &resolver.ResolveMetadata{
 		ResolveTime: &validationTime,
