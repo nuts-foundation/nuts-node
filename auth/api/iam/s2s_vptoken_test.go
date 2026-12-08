@@ -27,6 +27,7 @@ import (
 	"errors"
 	"github.com/nuts-foundation/nuts-node/v6/auth/oauth"
 	"github.com/nuts-foundation/nuts-node/v6/policy"
+	"github.com/nuts-foundation/nuts-node/v6/storage"
 	"go.uber.org/mock/gomock"
 	"net/http"
 	"testing"
@@ -129,6 +130,65 @@ func TestWrapper_handleS2SAccessTokenRequest(t *testing.T) {
 		assert.Equal(t, requestedScope, *tokenResponse.Scope)
 		assert.Equal(t, int(accessTokenValidity.Seconds()), *tokenResponse.ExpiresIn)
 		assert.NotEmpty(t, tokenResponse.AccessToken)
+	})
+	t.Run("all presentation definitions of the credential profile must be fulfilled", func(t *testing.T) {
+		orgDefinition := presentationDefinition
+		orgDefinition.Id = "org-pd"
+		userDefinition := presentationDefinition
+		userDefinition.Id = "user-pd"
+		orgAndUser := pe.WalletOwnerMapping{
+			pe.WalletOwnerOrganization: orgDefinition,
+			pe.WalletOwnerUser:         userDefinition,
+		}
+		submissionFor := func(definitionID string) string {
+			s := submission
+			s.DefinitionId = definitionID
+			data, _ := json.Marshal(s)
+			return string(data)
+		}
+		profile := func(mapping pe.WalletOwnerMapping) *policy.CredentialProfileMatch {
+			return &policy.CredentialProfileMatch{CredentialProfileScope: requestedScope, WalletOwnerMapping: mapping, ScopePolicy: policy.ScopePolicyProfileOnly}
+		}
+		t.Run("ok - organization only profile, organization submission", func(t *testing.T) {
+			ctx := newTestClient(t)
+			ctx.vcVerifier.EXPECT().VerifyVP(presentation, true, true, gomock.Any()).Return(presentation.VerifiableCredential, nil)
+			ctx.policy.EXPECT().FindCredentialProfile(gomock.Any(), requestedScope).Return(profile(pe.WalletOwnerMapping{pe.WalletOwnerOrganization: orgDefinition}), nil)
+
+			resp, err := ctx.client.handleS2SAccessTokenRequest(contextWithValue, clientID, issuerSubjectID, requestedScope, submissionFor("org-pd"), presentation.Raw())
+
+			require.NoError(t, err)
+			require.IsType(t, HandleTokenRequest200JSONResponse{}, resp)
+		})
+		t.Run("organization and user profile, organization submission only", func(t *testing.T) {
+			ctx := newTestClient(t)
+			ctx.vcVerifier.EXPECT().VerifyVP(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(presentation.VerifiableCredential, nil).AnyTimes()
+			ctx.policy.EXPECT().FindCredentialProfile(gomock.Any(), requestedScope).Return(profile(orgAndUser), nil)
+
+			resp, err := ctx.client.handleS2SAccessTokenRequest(contextWithValue, clientID, issuerSubjectID, requestedScope, submissionFor("org-pd"), presentation.Raw())
+
+			assert.EqualError(t, err, "invalid_request - not all required presentation definitions are fulfilled, missing: user-pd")
+			assert.Nil(t, resp)
+		})
+		t.Run("organization and user profile, user submission only", func(t *testing.T) {
+			ctx := newTestClient(t)
+			ctx.vcVerifier.EXPECT().VerifyVP(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(presentation.VerifiableCredential, nil).AnyTimes()
+			ctx.policy.EXPECT().FindCredentialProfile(gomock.Any(), requestedScope).Return(profile(orgAndUser), nil)
+
+			resp, err := ctx.client.handleS2SAccessTokenRequest(contextWithValue, clientID, issuerSubjectID, requestedScope, submissionFor("user-pd"), presentation.Raw())
+
+			assert.EqualError(t, err, "invalid_request - not all required presentation definitions are fulfilled, missing: org-pd")
+			assert.Nil(t, resp)
+		})
+		t.Run("credential profile without organization presentation definition", func(t *testing.T) {
+			ctx := newTestClient(t)
+			ctx.vcVerifier.EXPECT().VerifyVP(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(presentation.VerifiableCredential, nil).AnyTimes()
+			ctx.policy.EXPECT().FindCredentialProfile(gomock.Any(), requestedScope).Return(profile(pe.WalletOwnerMapping{pe.WalletOwnerUser: userDefinition}), nil)
+
+			resp, err := ctx.client.handleS2SAccessTokenRequest(contextWithValue, clientID, issuerSubjectID, requestedScope, submissionFor("user-pd"), presentation.Raw())
+
+			assert.EqualError(t, err, "invalid_scope - no organization presentation definition for requested scope")
+			assert.Nil(t, resp)
+		})
 	})
 	t.Run("missing presentation expiry date", func(t *testing.T) {
 		ctx := newTestClient(t)
@@ -501,6 +561,28 @@ func TestWrapper_handleS2SAccessTokenRequest(t *testing.T) {
 
 		_ = assertOAuthErrorWithCode(t, err, oauth.ServerError, "policy decision point unavailable")
 		assert.Nil(t, resp)
+	})
+}
+
+func TestWrapper_s2sNonceStore(t *testing.T) {
+	t.Run("nonces are kept for the full presentation acceptance window", func(t *testing.T) {
+		// A presentation is accepted from (created - clock skew) until (expires + clock skew),
+		// so a nonce must be remembered for at least the max. validity plus twice the clock skew.
+		acceptanceWindow := s2sMaxPresentationValidity + 2*s2sMaxClockSkew
+		ctx := newTestClient(t)
+		sessionDatabase := storage.NewMockSessionDatabase(ctx.ctrl)
+		mockStorage := storage.NewMockEngine(ctx.ctrl)
+		mockStorage.EXPECT().GetSessionDatabase().Return(sessionDatabase)
+		ctx.client.storageEngine = mockStorage
+		var ttl time.Duration
+		sessionDatabase.EXPECT().GetStore(gomock.Any(), "s2s", "nonce").DoAndReturn(func(d time.Duration, _ ...string) storage.SessionStore {
+			ttl = d
+			return nil
+		})
+
+		_ = ctx.client.s2sNonceStore()
+
+		assert.GreaterOrEqual(t, ttl, acceptanceWindow)
 	})
 }
 
