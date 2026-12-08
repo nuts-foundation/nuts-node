@@ -35,7 +35,6 @@ jobs:
         with:
           version: v1.10.1
           mark_as_latest: false
-          charts: charts/nuts-node
         env:
           CR_CHARTS_DIR: charts
           CR_PAGES_BRANCH: gh-pages
