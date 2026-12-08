@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/nuts-foundation/go-did/did"
@@ -77,9 +78,20 @@ func (r Wrapper) handleS2SAccessTokenRequest(ctx context.Context, clientID strin
 	if err != nil {
 		return nil, err
 	}
+	// The scope must define an organization presentation definition, and every presentation definition
+	// it defines must be fulfilled before a token is issued.
+	// Note: the S2S flow takes a single presentation submission, so scopes that also define a user (or other)
+	//       presentation definition can't be served by it. When server-side support for additional VPs
+	//       (e.g. a service_provider VP) is added, this check stays valid: such a VP would fulfill its definition.
+	if _, ok := walletOwnerMapping[pe.WalletOwnerOrganization]; !ok {
+		return nil, oauthError(oauth.InvalidScope, "no organization presentation definition for requested scope")
+	}
 	pexConsumer := newPEXConsumer(walletOwnerMapping)
 	if err := pexConsumer.fulfill(*submission, *pexEnvelope); err != nil {
 		return nil, oauthError(oauth.InvalidRequest, err.Error())
+	}
+	if unfulfilled := pexConsumer.unfulfilled(); len(unfulfilled) > 0 {
+		return nil, oauthError(oauth.InvalidRequest, "not all required presentation definitions are fulfilled, missing: "+strings.Join(unfulfilled, ", "))
 	}
 
 	for _, presentation := range pexEnvelope.Presentations {
@@ -217,5 +229,7 @@ var s2sNonceKey = []string{"s2s", "nonce"}
 
 // s2sNonceStore is used by the authorization server for replay prevention by keeping track of used nonces in the s2s flow
 func (r Wrapper) s2sNonceStore() storage.SessionStore {
-	return r.storageEngine.GetSessionDatabase().GetStore(s2sMaxPresentationValidity+s2sMaxClockSkew, s2sNonceKey...)
+	// A presentation is accepted from (created - clock skew) until (expires + clock skew), so nonces are kept for
+	// the max. presentation validity plus twice the max. clock skew (the verifier applies at most this skew to VP validity).
+	return r.storageEngine.GetSessionDatabase().GetStore(s2sMaxPresentationValidity+2*s2sMaxClockSkew, s2sNonceKey...)
 }
