@@ -369,6 +369,7 @@ func TestWrapper_HandleAuthorizeRequest(t *testing.T) {
 		ctx := newTestClient(t)
 		requestParams := oauthParameters{
 			oauth.ClientIDParam:     holderClientID,
+			oauth.RedirectURIParam:  "https://client.example.com/cb",
 			oauth.ResponseTypeParam: "unsupported",
 		}
 		ctx.jar.EXPECT().Parse(gomock.Any(), gomock.Any(), gomock.Any()).Return(requestParams, nil)
@@ -377,6 +378,7 @@ func TestWrapper_HandleAuthorizeRequest(t *testing.T) {
 			HandleAuthorizeRequestRequestObject{SubjectID: verifierSubject})
 
 		requireOAuthError(t, err, oauth.UnsupportedResponseType, "")
+		requireNoErrorRedirect(t, err)
 		assert.Nil(t, res)
 	})
 }
@@ -1534,6 +1536,14 @@ func requireOAuthError(t *testing.T, err error, errorCode oauth.ErrorCode, error
 	require.ErrorAs(t, err, &oauthErr)
 	assert.Equal(t, errorCode, oauthErr.Code)
 	assert.Equal(t, errorDescription, oauthErr.Description)
+}
+
+// requireNoErrorRedirect asserts the OAuth2 error does not redirect the user-agent to a (client-supplied) redirect_uri.
+func requireNoErrorRedirect(t *testing.T, err error) {
+	t.Helper()
+	var oauthErr oauth.OAuth2Error
+	require.ErrorAs(t, err, &oauthErr)
+	assert.Nil(t, oauthErr.RedirectURI, "error should not redirect to the client-supplied redirect_uri")
 }
 
 func requestContext(queryParams map[string]interface{}, httpRequestFn ...func(header *http.Request)) context.Context {
