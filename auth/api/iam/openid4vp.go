@@ -73,7 +73,6 @@ var oauthNonceKey = []string{"oauth", "nonce"}
 // code_challenge, REQUIRED.  Code challenge. (RFC7636)
 // code_challenge_method, REQUIRED.  Code challenge method. (RFC7636)
 func (r Wrapper) handleAuthorizeRequestFromHolder(ctx context.Context, subject string, params oauthParameters) (HandleAuthorizeRequestResponseObject, error) {
-	// first we check the redirect URL because later errors will redirect to this URL
 	// from RFC6749:
 	// If the request fails due to a missing, invalid, or mismatching
 	//   redirection URI, or if the client identifier is missing or invalid,
@@ -90,14 +89,15 @@ func (r Wrapper) handleAuthorizeRequestFromHolder(ctx context.Context, subject s
 		// todo render error page instead of technical error (via errorWriter)
 		return nil, oauth.OAuth2Error{Code: oauth.InvalidRequest, Description: "invalid redirect_uri parameter", InternalError: err}
 	}
-	// now we have a valid redirectURL, so all future errors will redirect to this URL using the Oauth2ErrorWriter
+	// The redirect_uri is supplied by the client and not (yet) validated against the client's registration,
+	// so errors in this request are not redirected to it, but rendered by the Oauth2ErrorWriter instead.
 
 	clientID := r.subjectToBaseURL(subject)
 
 	// additional JAR checks
 	// check if the audience is the verifier
 	if params.get(jwt.AudienceKey) != clientID.String() {
-		return nil, withCallbackURI(oauthError(oauth.InvalidRequest, fmt.Sprintf("invalid audience, expected: %s, was: %s", clientID.String(), params.get(jwt.AudienceKey))), redirectURL)
+		return nil, oauthError(oauth.InvalidRequest, fmt.Sprintf("invalid audience, expected: %s, was: %s", clientID.String(), params.get(jwt.AudienceKey)))
 	}
 	// we require PKCE (RFC7636) for authorization code flows
 	// check code_challenge and code_challenge_method
@@ -113,7 +113,7 @@ func (r Wrapper) handleAuthorizeRequestFromHolder(ctx context.Context, subject s
 	// TODO: Support multiple scopes?
 	match, err := r.findCredentialProfile(ctx, params.get(oauth.ScopeParam))
 	if err != nil {
-		return nil, withCallbackURI(err, redirectURL)
+		return nil, err
 	}
 
 	session := OAuthSession{
@@ -136,6 +136,12 @@ func (r Wrapper) handleAuthorizeRequestFromHolder(ctx context.Context, subject s
 	// Initiate OpenID4VP flow
 	nextRedirectURL, err := r.nextOpenID4VPFlow(ctx, state, session)
 	if err != nil {
+		// don't redirect errors to the client-supplied redirect_uri (see above)
+		var oauthErr oauth.OAuth2Error
+		if errors.As(err, &oauthErr) {
+			oauthErr.RedirectURI = nil
+			return nil, oauthErr
+		}
 		return nil, err
 	}
 	return HandleAuthorizeRequest302Response{
@@ -371,6 +377,9 @@ func (r Wrapper) getPresentationDefinitionFromRequest(ctx context.Context, param
 	return presentationDefinition, nil
 }
 
+// openid4vpDispatchContextKey is set on the context when an openid4vp: redirect is dispatched internally to the user wallet.
+type openid4vpDispatchContextKey struct{}
+
 // sendAndHandleDirectPost sends OpenID4VP direct_post to the verifier. The verifier responds with a redirect to the client (including error fields if needed).
 // If the direct post fails, the user-agent will be redirected back to the client with an error. (Original redirect_uri).
 func (r Wrapper) sendAndHandleDirectPost(ctx context.Context, subject string, vp vc.VerifiablePresentation, presentationSubmission pe.PresentationSubmission, verifierResponseURI string, state string) (HandleAuthorizeRequestResponseObject, error) {
@@ -381,6 +390,11 @@ func (r Wrapper) sendAndHandleDirectPost(ctx context.Context, subject string, vp
 	// Redirect URI starting with openid4vp: is a signal from the OpenID4VP verifier
 	// that it requires another Verifiable Presentation, but this time from a user wallet.
 	if strings.HasPrefix(redirectURI, "openid4vp:") {
+		// Only one internal dispatch is allowed per request: the organization wallet leg redirecting to the user wallet leg.
+		if ctx.Value(openid4vpDispatchContextKey{}) != nil {
+			return nil, oauth.OAuth2Error{Code: oauth.ServerError, Description: "verifier requested another presentation from the user wallet"}
+		}
+		ctx = context.WithValue(ctx, openid4vpDispatchContextKey{}, true)
 		parsedRedirectURI, err := url.Parse(redirectURI)
 		if err != nil {
 			return nil, fmt.Errorf("verifier returned an invalid redirect URI: %w", err)
