@@ -29,6 +29,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"testing"
+	"time"
 )
 
 func TestAuth_Configure(t *testing.T) {
@@ -64,6 +65,23 @@ func TestAuth_Configure(t *testing.T) {
 		i := NewAuthInstance(config, vdrInstance, nil, vcr.NewTestVCRInstance(t), crypto.NewMemoryCryptoInstance(t), nil, nil, pkiMock, nil)
 
 		require.NoError(t, i.Configure(tlsServerConfig))
+		assert.Equal(t, 10*time.Second, i.httpClientTimeout)
+	})
+	t.Run("use httpclient.timeout if auth.http.timeout is not set", func(t *testing.T) {
+		config := DefaultConfig()
+		config.ContractValidators = []string{"dummy"}
+		ctrl := gomock.NewController(t)
+		pkiMock := pki.NewMockProvider(ctrl)
+		pkiMock.EXPECT().CreateTLSConfig(gomock.Any()) // tlsConfig
+		vdrInstance := vdr.NewMockVDR(ctrl)
+		vdrInstance.EXPECT().Resolver().AnyTimes()
+		serverConfig := tlsServerConfig
+		serverConfig.HTTPClient.Timeout = 15 * time.Second
+
+		i := NewAuthInstance(config, vdrInstance, nil, vcr.NewTestVCRInstance(t), crypto.NewMemoryCryptoInstance(t), nil, nil, pkiMock, nil)
+
+		require.NoError(t, i.Configure(serverConfig))
+		assert.Equal(t, 15*time.Second, i.httpClientTimeout)
 	})
 
 	t.Run("error - IRMA config failure", func(t *testing.T) {
