@@ -610,6 +610,120 @@ func TestService_validateAuthorizationCredentials(t *testing.T) {
 
 		assert.EqualError(t, err, "invalid jwt.vcs: credential is revoked")
 	})
+
+	// withOtherCredential returns a valid context of which the vcs claim contains the valid authorization credential and the given credential
+	withOtherCredential := func(t *testing.T, otherCredential map[string]interface{}) *validationContext {
+		tokenCtx := validContext()
+		claim, ok := tokenCtx.jwtBearerToken.Get(vcClaim)
+		require.True(t, ok)
+		credMaps := claim.([]interface{})
+		require.NoError(t, tokenCtx.jwtBearerToken.Set(vcClaim, append(credMaps, otherCredential)))
+		signToken(tokenCtx)
+		return tokenCtx
+	}
+	const authCredentialID = "did:nuts:GvkzxsezHvEc8nGhgz6Xo3jbqkHwswLmWw3CYtCm7hAW#38E90E8C-F7E5-4333-B63A-F9DD155A0272"
+	const otherDID = "did:nuts:CuE3qeFGGLhEAS3gKzhMCeqd1dGa9at5JCbmCfyMU2Ep"
+
+	t.Run("ok - other credential of the requester", func(t *testing.T) {
+		ctx := createContext(t)
+		const otherCredentialID = "did:nuts:B8PUHs2AUHbFF1xLLK4eZjgErEcMXHxs68FteY7NDtCY#self-issued"
+		tokenCtx := withOtherCredential(t, map[string]interface{}{
+			"id":                otherCredentialID,
+			"type":              []interface{}{"VerifiableCredential", "SomeCredential"},
+			"issuer":            requesterDID.String(),
+			"credentialSubject": map[string]interface{}{"id": requesterDID.String()},
+		})
+		ctx.verifier.EXPECT().Verify(gomock.Any(), true, true, gomock.Any()).Return(nil)
+
+		err := ctx.oauthService.validateAuthorizationCredentials(tokenCtx)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{authCredentialID, otherCredentialID}, tokenCtx.credentialIDs)
+	})
+
+	t.Run("error - other credential with another subject", func(t *testing.T) {
+		ctx := createContext(t)
+		const otherCredentialID = otherDID + "#someone-elses-credential"
+		tokenCtx := withOtherCredential(t, map[string]interface{}{
+			"id":                otherCredentialID,
+			"type":              []interface{}{"VerifiableCredential", "SomeCredential"},
+			"issuer":            otherDID,
+			"credentialSubject": map[string]interface{}{"id": otherDID},
+		})
+		ctx.verifier.EXPECT().Verify(gomock.Any(), true, true, gomock.Any()).Return(nil).AnyTimes()
+
+		err := ctx.oauthService.validateAuthorizationCredentials(tokenCtx)
+
+		assert.EqualError(t, err, "invalid jwt.vcs: credentialSubject.ID "+otherDID+" of credential with ID: "+otherCredentialID+" does not match jwt.iss: "+requesterDID.String())
+		assert.NotContains(t, tokenCtx.credentialIDs, otherCredentialID)
+	})
+
+	t.Run("error - other credential without credentialSubject.id", func(t *testing.T) {
+		ctx := createContext(t)
+		const otherCredentialID = otherDID + "#no-subject-id"
+		tokenCtx := withOtherCredential(t, map[string]interface{}{
+			"id":                otherCredentialID,
+			"type":              []interface{}{"VerifiableCredential", "SomeCredential"},
+			"issuer":            otherDID,
+			"credentialSubject": map[string]interface{}{"name": "test"},
+		})
+		ctx.verifier.EXPECT().Verify(gomock.Any(), true, true, gomock.Any()).Return(nil).AnyTimes()
+
+		err := ctx.oauthService.validateAuthorizationCredentials(tokenCtx)
+
+		assert.ErrorContains(t, err, "invalid jwt.vcs: credential with ID: "+otherCredentialID+": unable to get subject DID from VC")
+		assert.NotContains(t, tokenCtx.credentialIDs, otherCredentialID)
+	})
+
+	t.Run("error - other credential with multiple credentialSubjects", func(t *testing.T) {
+		ctx := createContext(t)
+		const otherCredentialID = otherDID + "#multiple-subjects"
+		tokenCtx := withOtherCredential(t, map[string]interface{}{
+			"id":     otherCredentialID,
+			"type":   []interface{}{"VerifiableCredential", "SomeCredential"},
+			"issuer": otherDID,
+			"credentialSubject": []interface{}{
+				map[string]interface{}{"id": requesterDID.String()},
+				map[string]interface{}{"id": requesterDID.String()},
+			},
+		})
+		ctx.verifier.EXPECT().Verify(gomock.Any(), true, true, gomock.Any()).Return(nil).AnyTimes()
+
+		err := ctx.oauthService.validateAuthorizationCredentials(tokenCtx)
+
+		assert.EqualError(t, err, "invalid jwt.vcs: credential with ID: "+otherCredentialID+" must have exactly one credentialSubject")
+		assert.NotContains(t, tokenCtx.credentialIDs, otherCredentialID)
+	})
+
+	t.Run("error - authorization credential without ID", func(t *testing.T) {
+		ctx := createContext(t)
+		tokenCtx := validContext()
+		claim, ok := tokenCtx.jwtBearerToken.Get(vcClaim)
+		require.True(t, ok)
+		credMaps := claim.([]interface{})
+		credMap := credMaps[0].(map[string]interface{})
+		delete(credMap, "id")
+		tokenCtx.jwtBearerToken.Set(vcClaim, []interface{}{credMap})
+		signToken(tokenCtx)
+		ctx.verifier.EXPECT().Verify(gomock.Any(), true, true, gomock.Any()).Return(nil).AnyTimes()
+
+		err := ctx.oauthService.validateAuthorizationCredentials(tokenCtx)
+
+		assert.EqualError(t, err, "invalid jwt.vcs: credential without ID")
+		assert.Empty(t, tokenCtx.credentialIDs)
+	})
+
+	t.Run("error - other credential without ID", func(t *testing.T) {
+		ctx := createContext(t)
+		tokenCtx := validContext()
+		tokenCtx.jwtBearerToken.Set(vcClaim, []interface{}{map[string]interface{}{"type": []interface{}{"VerifiableCredential"}}})
+		signToken(tokenCtx)
+
+		err := ctx.oauthService.validateAuthorizationCredentials(tokenCtx)
+
+		assert.EqualError(t, err, "invalid jwt.vcs: credential without ID")
+		assert.Empty(t, tokenCtx.credentialIDs)
+	})
 }
 
 func TestService_parseAndValidateJwtBearerToken(t *testing.T) {
