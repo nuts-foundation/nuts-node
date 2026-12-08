@@ -20,6 +20,7 @@ package iam
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -59,6 +60,13 @@ func (r Wrapper) handleUserLanding(echoCtx echo.Context) error {
 	// It does not (yet) check for user consent or the existence of a user wallet
 	// If present it will return a redirect to the remote authorization server
 
+	if !r.auth.AuthorizationEndpointEnabled() {
+		return oauth.OAuth2Error{
+			Code:        oauth.InvalidRequest,
+			Description: "authorization endpoint is disabled",
+		}
+	}
+
 	// extract token from query parameters
 	token := echoCtx.QueryParam("token")
 	if token == "" {
@@ -73,6 +81,11 @@ func (r Wrapper) handleUserLanding(echoCtx echo.Context) error {
 		log.Logger().Debug("token not found in store")
 		return echoCtx.NoContent(http.StatusForbidden)
 	}
+	// the token must have been created for the subject the user lands on
+	if echoCtx.Param("subjectID") != redirectSession.SubjectID {
+		log.Logger().Debug("token was created for another subject")
+		return echoCtx.NoContent(http.StatusForbidden)
+	}
 	accessTokenRequest := redirectSession.AccessTokenRequest
 	authServerURL := accessTokenRequest.Body.AuthorizationServer
 
@@ -80,6 +93,9 @@ func (r Wrapper) handleUserLanding(echoCtx echo.Context) error {
 	userSession, err := user.GetSession(echoCtx.Request().Context())
 	if err != nil {
 		return err
+	}
+	if userSession == nil {
+		return errors.New("no user session found")
 	}
 	if err := r.provisionUserSession(echoCtx.Request().Context(), userSession, *redirectSession.AccessTokenRequest.Body.PreauthorizedUser); err != nil {
 		return fmt.Errorf("couldn't provision user session: %w", err)
@@ -154,8 +170,15 @@ func (r Wrapper) oauthClientStateStore() storage.SessionStore {
 
 func (r Wrapper) provisionUserSession(ctx context.Context, session *user.Session, preAuthorizedUser UserDetails) error {
 	if len(session.Wallet.Credentials) > 0 {
-		// already provisioned
-		return nil
+		if sessionCredentialsMatchUser(session.Wallet.Credentials, preAuthorizedUser) {
+			// already provisioned for this user
+			return nil
+		}
+		// Session was provisioned for another user: start with a fresh session wallet,
+		// so no credentials or keys of the previous user are kept.
+		if err := session.ResetWallet(); err != nil {
+			return err
+		}
 	}
 	employerDIDs, err := r.subjectManager.ListDIDs(ctx, session.SubjectID)
 	if err != nil {
@@ -169,6 +192,23 @@ func (r Wrapper) provisionUserSession(ctx context.Context, session *user.Session
 		session.Wallet.Credentials = append(session.Wallet.Credentials, *employeeCredential)
 	}
 	return session.Save()
+}
+
+// sessionCredentialsMatchUser returns true if all credentials in the session wallet were issued for the given user.
+func sessionCredentialsMatchUser(credentials []vc.VerifiableCredential, userDetails UserDetails) bool {
+	for _, cred := range credentials {
+		if len(cred.CredentialSubject) != 1 {
+			return false
+		}
+		subject := cred.CredentialSubject[0]
+		identifier, _ := subject["identifier"].(string)
+		name, _ := subject["name"].(string)
+		role, _ := subject["roleName"].(string)
+		if identifier != userDetails.Id || name != userDetails.Name || role != userDetails.Role {
+			return false
+		}
+	}
+	return true
 }
 
 func (r Wrapper) issueEmployeeCredential(ctx context.Context, session user.Session, userDetails UserDetails, issuerDID ssi.URI) (*vc.VerifiableCredential, error) {

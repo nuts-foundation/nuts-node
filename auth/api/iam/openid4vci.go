@@ -158,7 +158,6 @@ func (r Wrapper) handleOpenID4VCICallback(ctx context.Context, authorizationCode
 		return nil, withCallbackURI(oauthError(oauth.ServerError, fmt.Sprintf("failed to retrieve the credential from %s", oauthSession.IssuerCredentialEndpoint), err), appCallbackURI)
 	}
 	// validate credential
-	// TODO: check that issued credential is bound to DID that requested it (OwnDID)???
 	credential, err := vc.ParseVerifiableCredential(credentials.Credential)
 	if err != nil {
 		// Debug-log the (truncated) credential for diagnostics, but never reflect it: it is
@@ -169,6 +168,14 @@ func (r Wrapper) handleOpenID4VCICallback(ctx context.Context, authorizationCode
 	err = r.vcr.Verifier().Verify(*credential, true, true, nil)
 	if err != nil {
 		return nil, withCallbackURI(oauthError(oauth.ServerError, fmt.Sprintf("the credential returned by issuer %s failed verification", credential.Issuer.String()), err), appCallbackURI)
+	}
+	// the credential must be issued to the wallet DID that requested it
+	credentialSubject, err := credential.SubjectDID()
+	if err != nil {
+		return nil, withCallbackURI(oauthError(oauth.ServerError, fmt.Sprintf("the credential returned by issuer %s has an invalid credential subject", credential.Issuer.String()), err), appCallbackURI)
+	}
+	if !credentialSubject.Equals(*oauthSession.OwnDID) {
+		return nil, withCallbackURI(oauthError(oauth.ServerError, fmt.Sprintf("credential subject does not match wallet DID (issuer: %s)", credential.Issuer.String())), appCallbackURI)
 	}
 	// store credential in wallet
 	err = r.vcr.Wallet().Put(ctx, *credential)
