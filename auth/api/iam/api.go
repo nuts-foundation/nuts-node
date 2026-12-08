@@ -161,6 +161,11 @@ func (r Wrapper) Routes(router core.EchoRouter) {
 	router.Use(cache.NoCache(cacheControlNoCacheURLs...).Handle)
 	router.Use(user.SessionMiddleware{
 		Skipper: func(c echo.Context) bool {
+			// User sessions are only needed for the user-facing flows, which require the authorization endpoint.
+			// Don't create sessions when it's disabled.
+			if !r.auth.AuthorizationEndpointEnabled() {
+				return true
+			}
 			// The following URLs require a user session:
 			paths := []string{
 				"/oauth2/:subjectID/user",
