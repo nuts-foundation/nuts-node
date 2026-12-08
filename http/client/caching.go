@@ -96,9 +96,22 @@ func (r *CachingRoundTripper) cacheResponse(httpRequest *http.Request, httpRespo
 		log.Logger().Debugf("response (url=%s) is not cacheable: %v", httpRequest.URL.String(), reasons)
 		return nil
 	}
-	responseBytes, err := io.ReadAll(httpResponse.Body)
+	// Read at most 1 byte more than fits in the cache, to avoid reading arbitrarily large responses into memory.
+	responseBytes, err := io.ReadAll(io.LimitReader(httpResponse.Body, int64(r.cache.maxBytes)+1))
 	if err != nil {
 		return fmt.Errorf("error while reading response body for caching: %w", err)
+	}
+	if len(responseBytes) > r.cache.maxBytes {
+		// Too large to cache: let the caller read the full response (bytes already read, then the remainder).
+		log.Logger().Debugf("response (url=%s) is too large to cache", httpRequest.URL.String())
+		httpResponse.Body = struct {
+			io.Reader
+			io.Closer
+		}{
+			Reader: io.MultiReader(bytes.NewReader(responseBytes), httpResponse.Body),
+			Closer: httpResponse.Body,
+		}
+		return nil
 	}
 	r.cache.insert(&cacheEntry{
 		responseData:    responseBytes,
@@ -174,7 +187,7 @@ func (h *responseCache) insert(entry *cacheEntry) {
 	h.mux.Lock()
 	defer h.mux.Unlock()
 	// See if we need to make room for the new entry
-	for h.currentSizeBytes+len(entry.responseData) >= h.maxBytes {
+	for h.head != nil && h.currentSizeBytes+len(entry.responseData) > h.maxBytes {
 		_ = h.pop()
 	}
 	if h.head == nil {
