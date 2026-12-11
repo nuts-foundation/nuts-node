@@ -186,7 +186,7 @@ func (auth *Auth) Configure(config core.ServerConfig) error {
 		return err
 	}
 
-	if auth.config.HTTPTimeout >= 0 {
+	if auth.config.HTTPTimeout > 0 {
 		auth.httpClientTimeout = time.Duration(auth.config.HTTPTimeout) * time.Second
 	} else {
 		// auth.http.config got deprecated in favor of httpclient.timeout
