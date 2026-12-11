@@ -578,6 +578,24 @@ func TestWrapper_handleOpenID4VCICallback(t *testing.T) {
 		assert.Nil(t, callback)
 		assert.ErrorContains(t, err, "missing wallet DID in session")
 	})
+	t.Run("error - credential subject is not the requesting wallet DID", func(t *testing.T) {
+		ctx := newTestClient(t)
+		otherCredential := createIssuerCredential(issuerDID, verifierDID)
+		ctx.iamClient.EXPECT().AccessToken(nil, code, tokenEndpoint, redirectURI, holderSubjectID, holderClientID, pkceParams.Verifier, false).Return(tokenResponse, nil)
+		ctx.keyResolver.EXPECT().ResolveKey(holderDID, nil, resolver.NutsSigningKeyType).Return("kid", nil, nil)
+		ctx.jwtSigner.EXPECT().SignJWT(gomock.Any(), gomock.Any(), gomock.Any(), "kid").Return("signed-proof", nil)
+		ctx.openid4vciClient.EXPECT().RequestCredential(nil, gomock.Any()).Return(&openid4vci.CredentialResponse{
+			Credentials: []openid4vci.CredentialResponseEntry{{Credential: json.RawMessage(otherCredential.Raw())}},
+		}, nil)
+		ctx.vcVerifier.EXPECT().Verify(gomock.Any(), true, true, nil).AnyTimes()
+		// no Wallet().Put expected
+
+		callback, err := ctx.client.handleOpenID4VCICallback(nil, code, &sessionWithoutNonce)
+
+		assert.Nil(t, callback)
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "credential subject does not match wallet DID")
+	})
 	t.Run("error - empty credentials array", func(t *testing.T) {
 		ctx := newTestClient(t)
 		ctx.iamClient.EXPECT().AccessToken(nil, code, tokenEndpoint, redirectURI, holderSubjectID, holderClientID, pkceParams.Verifier, false).Return(tokenResponse, nil)

@@ -24,6 +24,7 @@ import (
 	"github.com/nuts-foundation/nuts-node/v6/crypto/storage/spi"
 	"github.com/nuts-foundation/nuts-node/v6/http/user"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -85,6 +86,7 @@ func TestWrapper_handleUserLanding(t *testing.T) {
 		expectedURL := "https://example.com/authorize?client_id=https://example.com/oauth2/holder&request_uri=https://example.com/oauth2/holder/request.jwt/&request_uri_method=get"
 		echoCtx := mock.NewMockContext(ctx.ctrl)
 		echoCtx.EXPECT().QueryParam("token").Return("token")
+		echoCtx.EXPECT().Param("subjectID").Return(holderSubjectID).AnyTimes()
 		httpRequest := &http.Request{
 			Host: "example.com",
 		}
@@ -146,6 +148,55 @@ func TestWrapper_handleUserLanding(t *testing.T) {
 		err = store.Get("token", &RedirectSession{})
 		assert.Error(t, err)
 	})
+	t.Run("error - authorization endpoint disabled", func(t *testing.T) {
+		publicURL, _ := url.Parse("https://example.com")
+		ctx := newCustomTestClient(t, publicURL, false)
+		echoCtx := mock.NewMockContext(ctx.ctrl)
+		echoCtx.EXPECT().QueryParam("token").Return("token").AnyTimes()
+		echoCtx.EXPECT().Param("subjectID").Return(holderSubjectID).AnyTimes()
+		// no user session in the request context: the middleware is skipped when the endpoint is disabled
+		echoCtx.EXPECT().Request().Return(&http.Request{Host: "example.com"}).AnyTimes()
+		require.NoError(t, ctx.client.userRedirectStore().Put("token", redirectSession))
+
+		err := ctx.client.handleUserLanding(echoCtx)
+
+		require.Error(t, err)
+		var oauthErr oauth.OAuth2Error
+		require.ErrorAs(t, err, &oauthErr)
+		assert.Equal(t, oauth.InvalidRequest, oauthErr.Code)
+		assert.Equal(t, "authorization endpoint is disabled", oauthErr.Description)
+	})
+	t.Run("error - no user session", func(t *testing.T) {
+		ctx := newTestClient(t)
+		echoCtx := mock.NewMockContext(ctx.ctrl)
+		echoCtx.EXPECT().QueryParam("token").Return("token")
+		echoCtx.EXPECT().Param("subjectID").Return(holderSubjectID).AnyTimes()
+		echoCtx.EXPECT().Request().Return(&http.Request{Host: "example.com"}).AnyTimes()
+		require.NoError(t, ctx.client.userRedirectStore().Put("token", redirectSession))
+
+		err := ctx.client.handleUserLanding(echoCtx)
+
+		assert.Error(t, err)
+	})
+	t.Run("error - token was created for another subject", func(t *testing.T) {
+		ctx := newTestClient(t)
+		echoCtx := mock.NewMockContext(ctx.ctrl)
+		echoCtx.EXPECT().QueryParam("token").Return("token")
+		echoCtx.EXPECT().Param("subjectID").Return(verifierSubject).AnyTimes()
+		requestCtx, userSession := user.CreateTestSession(context.Background(), verifierSubject)
+		echoCtx.EXPECT().Request().Return((&http.Request{Host: "example.com"}).WithContext(requestCtx)).AnyTimes()
+		echoCtx.EXPECT().NoContent(http.StatusForbidden)
+		// redirectSession was created for holderSubjectID
+		require.NoError(t, ctx.client.userRedirectStore().Put("token", redirectSession))
+		// no credential may be issued (vcIssuer mock has no expectations)
+
+		err := ctx.client.handleUserLanding(echoCtx)
+
+		assert.NoError(t, err)
+		assert.Empty(t, userSession.Wallet.Credentials)
+		// token has been burned
+		assert.ErrorIs(t, ctx.client.userRedirectStore().Get("token", new(RedirectSession)), storage.ErrNotFound)
+	})
 	t.Run("error - no token", func(t *testing.T) {
 		ctx := newTestClient(t)
 		echoCtx := mock.NewMockContext(ctx.ctrl)
@@ -174,6 +225,7 @@ func TestWrapper_handleUserLanding(t *testing.T) {
 		})
 		echoCtx := mock.NewMockContext(ctx.ctrl)
 		echoCtx.EXPECT().QueryParam("token").Return("token")
+		echoCtx.EXPECT().Param("subjectID").Return(holderSubjectID).AnyTimes()
 		httpRequest := &http.Request{
 			Host: "example.com",
 		}
@@ -202,6 +254,7 @@ func TestWrapper_handleUserLanding(t *testing.T) {
 		})
 		echoCtx := mock.NewMockContext(ctx.ctrl)
 		echoCtx.EXPECT().QueryParam("token").Return("token")
+		echoCtx.EXPECT().Param("subjectID").Return(holderSubjectID).AnyTimes()
 		echoCtx.EXPECT().Request().MinTimes(1).Return(httpRequest)
 		require.NoError(t, ctx.client.userRedirectStore().Put("token", redirectSession))
 		ctx.iamClient.EXPECT().AuthorizationServerMetadata(gomock.Any(), verifierURL.String()).Return(&oauth.AuthorizationServerMetadata{
@@ -219,6 +272,7 @@ func TestWrapper_handleUserLanding(t *testing.T) {
 		ctx := newTestClient(t)
 		echoCtx := mock.NewMockContext(ctx.ctrl)
 		echoCtx.EXPECT().QueryParam("token").Return("token")
+		echoCtx.EXPECT().Param("subjectID").Return(holderSubjectID).AnyTimes()
 		echoCtx.EXPECT().Request().MinTimes(1).Return(httpRequest)
 		require.NoError(t, ctx.client.userRedirectStore().Put("token", redirectSession))
 		ctx.iamClient.EXPECT().AuthorizationServerMetadata(gomock.Any(), verifierURL.String()).Return(&oauth.AuthorizationServerMetadata{
@@ -232,4 +286,45 @@ func TestWrapper_handleUserLanding(t *testing.T) {
 		// token has been burned
 		assert.ErrorIs(t, ctx.client.userRedirectStore().Get("token", new(RedirectSession)), storage.ErrNotFound)
 	})
+}
+
+func TestWrapper_provisionUserSession(t *testing.T) {
+	userA := UserDetails{Id: "a", Name: "Alice", Role: "Nurse"}
+	userB := UserDetails{Id: "b", Name: "Bob", Role: "Doctor"}
+	issueFn := func(_ context.Context, t vc.VerifiableCredential, _ issuer.CredentialOptions) (*vc.VerifiableCredential, error) {
+		return &t, nil
+	}
+	t.Run("same user, no re-issuance", func(t *testing.T) {
+		ctx := newTestClient(t)
+		_, session := user.CreateTestSession(context.Background(), holderSubjectID)
+		ctx.vcIssuer.EXPECT().Issue(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(issueFn).Times(1)
+
+		require.NoError(t, ctx.client.provisionUserSession(context.Background(), session, userA))
+		walletDID := session.Wallet.DID
+		require.NoError(t, ctx.client.provisionUserSession(context.Background(), session, userA))
+
+		require.Len(t, session.Wallet.Credentials, 1)
+		assert.Equal(t, walletDID, session.Wallet.DID)
+		assert.Equal(t, "a", session.Wallet.Credentials[0].CredentialSubject[0]["identifier"])
+	})
+	for _, other := range []UserDetails{userB, {Id: userA.Id, Name: "Other", Role: userA.Role}, {Id: userA.Id, Name: userA.Name, Role: "Other"}} {
+		t.Run("different user ("+other.Id+"/"+other.Name+"/"+other.Role+"), credential re-issued", func(t *testing.T) {
+			ctx := newTestClient(t)
+			_, session := user.CreateTestSession(context.Background(), holderSubjectID)
+			ctx.vcIssuer.EXPECT().Issue(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(issueFn).Times(2)
+
+			require.NoError(t, ctx.client.provisionUserSession(context.Background(), session, userA))
+			oldWalletDID := session.Wallet.DID
+			require.NoError(t, ctx.client.provisionUserSession(context.Background(), session, other))
+
+			require.Len(t, session.Wallet.Credentials, 1)
+			subject := session.Wallet.Credentials[0].CredentialSubject[0]
+			assert.Equal(t, other.Id, subject["identifier"])
+			assert.Equal(t, other.Name, subject["name"])
+			assert.Equal(t, other.Role, subject["roleName"])
+			// session wallet has been reset: new key and DID
+			assert.NotEqual(t, oldWalletDID, session.Wallet.DID)
+			assert.Equal(t, session.Wallet.DID.String(), subject["id"])
+		})
+	}
 }
