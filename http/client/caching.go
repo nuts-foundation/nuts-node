@@ -190,17 +190,15 @@ func (h *responseCache) insert(entry *cacheEntry) {
 	for h.head != nil && h.currentSizeBytes+len(entry.responseData) > h.maxBytes {
 		_ = h.pop()
 	}
-	if h.head == nil {
-		// First entry
+	if h.head == nil || !h.head.expirationTime.Before(entry.expirationTime) {
+		// First entry, or it expires before all other entries
+		entry.next = h.head
 		h.head = entry
 	} else {
 		// Insert in the linked list, ordered by expiration time
 		var current = h.head
 		for current.next != nil && current.next.expirationTime.Before(entry.expirationTime) {
 			current = current.next
-		}
-		if current == h.head {
-			h.head = entry
 		}
 		entry.next = current.next
 		current.next = entry
