@@ -20,7 +20,6 @@ package iam
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -93,9 +92,6 @@ func (r Wrapper) handleUserLanding(echoCtx echo.Context) error {
 	userSession, err := user.GetSession(echoCtx.Request().Context())
 	if err != nil {
 		return err
-	}
-	if userSession == nil {
-		return errors.New("no user session found")
 	}
 	if err := r.provisionUserSession(echoCtx.Request().Context(), userSession, *redirectSession.AccessTokenRequest.Body.PreauthorizedUser); err != nil {
 		return fmt.Errorf("couldn't provision user session: %w", err)
