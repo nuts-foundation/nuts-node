@@ -200,12 +200,93 @@ func Test_httpClientCache(t *testing.T) {
 		assert.Equal(t, "Hello, World!", string(data))
 		assert.Equal(t, 0, client.cache.currentSizeBytes)
 	})
+	t.Run("large response body is not fully read for caching", func(t *testing.T) {
+		const maxBytes = 100
+		responseData := bytes.Repeat([]byte("a"), 10*maxBytes)
+		body := &countingReader{reader: bytes.NewReader(responseData)}
+		requestSink := &stubRoundTripper{
+			statusCode: http.StatusOK,
+			body:       body,
+			headers: map[string]string{
+				"Cache-Control": "max-age=60",
+			},
+		}
+		client := NewCachingTransport(requestSink, maxBytes)
+
+		httpResponse, err := client.RoundTrip(httpRequest)
+
+		require.NoError(t, err)
+		assert.LessOrEqual(t, body.bytesRead, maxBytes+1)
+		assert.Equal(t, 0, client.cache.currentSizeBytes)
+		assert.Nil(t, client.cache.head)
+		data, err := io.ReadAll(httpResponse.Body)
+		require.NoError(t, err)
+		assert.Equal(t, responseData, data)
+	})
+}
+
+func Test_responseCache_insert(t *testing.T) {
+	insertWithTimeout := func(t *testing.T, cache *responseCache, entry *cacheEntry) {
+		done := make(chan struct{})
+		go func() {
+			cache.insert(entry)
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("insert did not return")
+		}
+	}
+	t.Run("entry of exactly max size into empty cache", func(t *testing.T) {
+		cache := newCache(5)
+
+		insertWithTimeout(t, cache, &cacheEntry{
+			responseData:   []byte("Hello"),
+			requestURL:     test.MustParseURL("http://example.com"),
+			expirationTime: time.Now().Add(time.Hour),
+		})
+
+		assert.Equal(t, 5, cache.currentSizeBytes)
+		assert.Equal(t, "http://example.com", cache.head.requestURL.String())
+	})
+	t.Run("entry of exactly max size into non-empty cache", func(t *testing.T) {
+		cache := newCache(5)
+		cache.insert(&cacheEntry{
+			responseData:   []byte("Hi"),
+			requestURL:     test.MustParseURL("http://example.com/1"),
+			expirationTime: time.Now().Add(time.Hour),
+		})
+
+		insertWithTimeout(t, cache, &cacheEntry{
+			responseData:   []byte("Hello"),
+			requestURL:     test.MustParseURL("http://example.com/2"),
+			expirationTime: time.Now().Add(time.Hour),
+		})
+
+		assert.Equal(t, 5, cache.currentSizeBytes)
+		assert.Equal(t, "http://example.com/2", cache.head.requestURL.String())
+		assert.Nil(t, cache.head.next)
+	})
+}
+
+// countingReader counts the number of bytes read from the underlying reader.
+type countingReader struct {
+	reader    io.Reader
+	bytesRead int
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.reader.Read(p)
+	c.bytesRead += n
+	return n, err
 }
 
 type stubRoundTripper struct {
 	statusCode  int
 	data        []byte
 	dataFn      func(r *http.Request) []byte
+	body        io.Reader
 	headers     map[string]string
 	invocations int
 }
@@ -215,7 +296,9 @@ func (s *stubRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) 
 	response := &http.Response{
 		StatusCode: s.statusCode,
 	}
-	if s.dataFn != nil {
+	if s.body != nil {
+		response.Body = io.NopCloser(s.body)
+	} else if s.dataFn != nil {
 		response.Body = io.NopCloser(bytes.NewReader(s.dataFn(req)))
 	} else {
 		response.Body = io.NopCloser(bytes.NewReader(s.data))
