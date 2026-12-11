@@ -508,11 +508,9 @@ func (r Wrapper) handleAuthorizeRequest(ctx context.Context, subject string, own
 		}
 		return r.handleAuthorizeRequestFromVerifier(ctx, subject, requestObject, walletOwnerType)
 	default:
-		// TODO: This should be a redirect?
-		redirectURI, _ := url.Parse(requestObject.get(oauth.RedirectURIParam))
+		// Don't redirect to the redirect_uri: it is supplied by the client and hasn't been validated.
 		return nil, oauth.OAuth2Error{
-			Code:        oauth.UnsupportedResponseType,
-			RedirectURI: redirectURI,
+			Code: oauth.UnsupportedResponseType,
 		}
 	}
 }
