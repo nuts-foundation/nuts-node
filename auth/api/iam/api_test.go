@@ -845,6 +845,42 @@ func TestWrapper_Routes(t *testing.T) {
 			assert.Contains(t, registeredPaths, path)
 		}
 	})
+	t.Run("user session middleware", func(t *testing.T) {
+		publicURL, _ := url.Parse("https://example.com")
+		hasSessionCookie := func(rec *httptest.ResponseRecorder) bool {
+			for _, cookie := range rec.Result().Cookies() {
+				if cookie.Name == "__Secure-SID" {
+					return true
+				}
+			}
+			return false
+		}
+		t.Run("authorization endpoint disabled: no session created", func(t *testing.T) {
+			ctx := newCustomTestClient(t, publicURL, false)
+			server := echo.New()
+			ctx.client.Routes(server)
+
+			for _, path := range []string{"/oauth2/holder/user?token=foo", "/oauth2/holder/authorize?client_id=foo"} {
+				rec := httptest.NewRecorder()
+				server.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+				assert.False(t, hasSessionCookie(rec), path)
+				assert.NotContains(t, rec.Body.String(), "panic", path)
+			}
+		})
+		t.Run("authorization endpoint enabled: session created", func(t *testing.T) {
+			ctx := newCustomTestClient(t, publicURL, true)
+			ctx.iamClient.EXPECT().AuthorizationServerMetadata(gomock.Any(), gomock.Any()).Return(nil, assert.AnError).AnyTimes()
+			ctx.jar.EXPECT().Parse(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, assert.AnError).AnyTimes()
+			server := echo.New()
+			ctx.client.Routes(server)
+
+			for _, path := range []string{"/oauth2/holder/user?token=foo", "/oauth2/holder/authorize?client_id=foo"} {
+				rec := httptest.NewRecorder()
+				server.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+				assert.True(t, hasSessionCookie(rec), path)
+			}
+		})
+	})
 }
 
 func TestWrapper_middleware(t *testing.T) {

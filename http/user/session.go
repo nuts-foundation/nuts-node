@@ -131,23 +131,32 @@ func (u SessionMiddleware) loadUserSession(cookies CookieReader, subjectID strin
 }
 
 func createUserSession(subjectID string, timeOut time.Duration) (*Session, error) {
+	session := &Session{
+		SubjectID: subjectID,
+		ExpiresAt: time.Now().Add(timeOut),
+	}
+	// create user session wallet
+	if err := session.ResetWallet(); err != nil {
+		return nil, err
+	}
+	return session, nil
+}
+
+// ResetWallet replaces the session wallet with a new, empty wallet with a newly generated key and DID.
+func (s *Session) ResetWallet() error {
 	userJWK, userDID, err := generateUserSessionJWK()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	userJWKBytes, err := json.Marshal(userJWK)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	// create user session wallet
-	return &Session{
-		SubjectID: subjectID,
-		Wallet: Wallet{
-			JWK: userJWKBytes,
-			DID: *userDID,
-		},
-		ExpiresAt: time.Now().Add(timeOut),
-	}, nil
+	s.Wallet = Wallet{
+		JWK: userJWKBytes,
+		DID: *userDID,
+	}
+	return nil
 }
 
 func (u SessionMiddleware) createUserSessionCookie(sessionID string, path string) *http.Cookie {
