@@ -28,7 +28,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nuts-foundation/nuts-node/v6/audit"
 	"github.com/nuts-foundation/nuts-node/v6/http/user"
+	"github.com/nuts-foundation/nuts-node/v6/jsonld"
 	"github.com/nuts-foundation/nuts-node/v6/vcr/verifier"
 
 	"github.com/lestrrat-go/jwx/v3/jwt"
@@ -94,6 +96,7 @@ func TestWrapper_handleAuthorizeRequestFromHolder(t *testing.T) {
 		_, err := ctx.client.handleAuthorizeRequestFromHolder(context.Background(), verifierSubject, params)
 
 		requireOAuthError(t, err, oauth.InvalidRequest, "invalid audience, expected: https://example.com/oauth2/verifier, was: ")
+		requireNoErrorRedirect(t, err)
 	})
 	t.Run("missing code_challenge", func(t *testing.T) {
 		ctx := newTestClient(t)
@@ -114,6 +117,7 @@ func TestWrapper_handleAuthorizeRequestFromHolder(t *testing.T) {
 		_, err := ctx.client.handleAuthorizeRequestFromHolder(context.Background(), verifierSubject, params)
 
 		requireOAuthError(t, err, oauth.InvalidScope, "unsupported scope (unknown) for presentation exchange: not found")
+		requireNoErrorRedirect(t, err)
 	})
 	t.Run("missing code_challenge_method", func(t *testing.T) {
 		ctx := newTestClient(t)
@@ -139,6 +143,7 @@ func TestWrapper_handleAuthorizeRequestFromHolder(t *testing.T) {
 		_, err := ctx.client.handleAuthorizeRequestFromHolder(context.Background(), verifierSubject, params)
 
 		requireOAuthError(t, err, oauth.ServerError, "failed to authorize client")
+		requireNoErrorRedirect(t, err)
 	})
 	t.Run("failed to resolve OpenID configuration", func(t *testing.T) {
 		ctx := newTestClient(t)
@@ -149,6 +154,7 @@ func TestWrapper_handleAuthorizeRequestFromHolder(t *testing.T) {
 		_, err := ctx.client.handleAuthorizeRequestFromHolder(context.Background(), verifierSubject, params)
 
 		requireOAuthError(t, err, oauth.ServerError, "failed to authorize client")
+		requireNoErrorRedirect(t, err)
 	})
 	t.Run("no redirect_uri", func(t *testing.T) {
 		ctx := newTestClient(t)
@@ -167,6 +173,7 @@ func TestWrapper_handleAuthorizeRequestFromHolder(t *testing.T) {
 		_, err := ctx.client.handleAuthorizeRequestFromHolder(context.Background(), verifierSubject, params)
 
 		requireOAuthError(t, err, oauth.InvalidRequest, "invalid audience, expected: https://example.com/oauth2/verifier, was: other")
+		requireNoErrorRedirect(t, err)
 	})
 	t.Run("missing code challenge parameter", func(t *testing.T) {
 		ctx := newTestClient(t)
@@ -865,6 +872,58 @@ func TestWrapper_sendAndHandleDirectPost(t *testing.T) {
 		_, err := ctx.client.sendAndHandleDirectPost(context.Background(), holderSubjectID, vc.VerifiablePresentation{}, pe.PresentationSubmission{}, "response", "")
 
 		assert.Equal(t, assert.AnError, err)
+	})
+	userWalletRedirect := "openid4vp:authorize?client_id=" + url.QueryEscape(verifierURL.String()) + "&request_uri=" + url.QueryEscape("https://example.com/oauth2/verifier/request.jwt/123")
+	userWalletRequestParams := func() oauthParameters {
+		return oauthParameters{
+			oauth.ClientIDParam:           verifierURL.String(),
+			oauth.ClientIDSchemeParam:     entityClientIDScheme,
+			oauth.ClientMetadataURIParam:  "https://example.com/oauth2/verifier/oauth-client",
+			oauth.NonceParam:              "nonce",
+			oauth.PresentationDefUriParam: "https://example.com/oauth2/verifier/presentation_definition?scope=test&wallet_owner_type=user",
+			oauth.ResponseURIParam:        "https://example.com/oauth2/verifier/response",
+			oauth.ResponseModeParam:       responseModeDirectPost,
+			oauth.ResponseTypeParam:       oauth.VPTokenResponseType,
+			oauth.StateParam:              "state",
+		}
+	}
+	t.Run("openid4vp: redirect is dispatched to the user wallet", func(t *testing.T) {
+		ctx := newTestClient(t)
+		callCtx, _ := user.CreateTestSession(context.Background(), holderSubjectID)
+		ctx.iamClient.EXPECT().PostAuthorizationResponse(gomock.Any(), gomock.Any(), gomock.Any(), "response", "").Return(userWalletRedirect, nil)
+		params := userWalletRequestParams()
+		params[oauth.ClientIDSchemeParam] = "other" // makes the user wallet leg post an error to the verifier
+		ctx.jar.EXPECT().Parse(gomock.Any(), gomock.Any(), gomock.Any()).Return(params, nil)
+		expectPostError(t, ctx, oauth.InvalidRequest, "invalid client_id_scheme parameter", "https://example.com/oauth2/verifier/response", "state")
+
+		response, err := ctx.client.sendAndHandleDirectPost(callCtx, holderSubjectID, vc.VerifiablePresentation{}, pe.PresentationSubmission{}, "response", "")
+
+		require.NoError(t, err)
+		assert.Equal(t, "https://example.com/oauth2/callback", response.(HandleAuthorizeRequest302Response).Headers.Location)
+	})
+	t.Run("at most one openid4vp: redirect is dispatched per request", func(t *testing.T) {
+		ctx := newTestClient(t)
+		ctx.client.jsonldManager = jsonld.NewTestJSONLDManager(t)
+		callCtx, _ := user.CreateTestSession(audit.TestContext(), holderSubjectID)
+		// The verifier answers every direct_post with another openid4vp: redirect.
+		// Stop answering with it after a number of posts, so a failing test doesn't recurse forever.
+		const maxPosts = 10
+		posts := 0
+		ctx.iamClient.EXPECT().PostAuthorizationResponse(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, _ vc.VerifiablePresentation, _ pe.PresentationSubmission, _ string, _ string) (string, error) {
+			posts++
+			if posts >= maxPosts {
+				return "https://example.com/stop", nil
+			}
+			return userWalletRedirect, nil
+		}).AnyTimes()
+		ctx.jar.EXPECT().Parse(gomock.Any(), gomock.Any(), gomock.Any()).Return(userWalletRequestParams(), nil).AnyTimes()
+		ctx.iamClient.EXPECT().ClientMetadata(gomock.Any(), gomock.Any()).Return(&oauth.OAuthClientMetadata{VPFormats: oauth.DefaultOpenIDSupportedFormats()}, nil).AnyTimes()
+		ctx.iamClient.EXPECT().PresentationDefinition(gomock.Any(), gomock.Any()).Return(&pe.PresentationDefinition{}, nil).AnyTimes()
+
+		_, err := ctx.client.sendAndHandleDirectPost(callCtx, holderSubjectID, vc.VerifiablePresentation{}, pe.PresentationSubmission{}, "response", "")
+
+		requireOAuthError(t, err, oauth.ServerError, "verifier requested another presentation from the user wallet")
+		assert.Equal(t, 2, posts, "expected the organization wallet post and a single user wallet post")
 	})
 }
 
