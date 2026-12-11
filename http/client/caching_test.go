@@ -268,6 +268,63 @@ func Test_responseCache_insert(t *testing.T) {
 		assert.Equal(t, "http://example.com/2", cache.head.requestURL.String())
 		assert.Nil(t, cache.head.next)
 	})
+	t.Run("keeps all entries, ordered by expiration time", func(t *testing.T) {
+		cache := newCache(1000)
+		for _, hours := range []int{2, 4, 1, 3} {
+			cache.insert(&cacheEntry{
+				responseData:   []byte("Hello"),
+				requestURL:     test.MustParseURL(fmt.Sprintf("http://example.com/%d", hours)),
+				expirationTime: time.Now().Add(time.Duration(hours) * time.Hour),
+			})
+		}
+
+		var actual []string
+		for current := cache.head; current != nil; current = current.next {
+			actual = append(actual, current.requestURL.String())
+		}
+		assert.Equal(t, []string{"http://example.com/1", "http://example.com/2", "http://example.com/3", "http://example.com/4"}, actual)
+		assert.Equal(t, 20, cache.currentSizeBytes)
+	})
+	t.Run("expired entry is removed when another entry was inserted after it", func(t *testing.T) {
+		cache := newCache(1000)
+		expiredRequest := &http.Request{Method: http.MethodGet, URL: test.MustParseURL("http://example.com/expired")}
+		cache.insert(&cacheEntry{
+			responseData:   []byte("Hello"),
+			requestMethod:  expiredRequest.Method,
+			requestURL:     expiredRequest.URL,
+			expirationTime: time.Now().Add(-time.Second),
+		})
+		cache.insert(&cacheEntry{
+			responseData:   []byte("Hi"),
+			requestMethod:  http.MethodGet,
+			requestURL:     test.MustParseURL("http://example.com/valid"),
+			expirationTime: time.Now().Add(time.Hour),
+		})
+
+		assert.Nil(t, cache.get(expiredRequest))
+		assert.Equal(t, 2, cache.currentSizeBytes)
+		assert.Len(t, cache.entriesByURL, 1)
+	})
+	t.Run("does not exceed max size with entries of different sizes", func(t *testing.T) {
+		const maxBytes = 50
+		cache := newCache(maxBytes)
+		for i := 0; i < 200; i++ {
+			insertWithTimeout(t, cache, &cacheEntry{
+				responseData:   make([]byte, (i*7)%10+1),
+				requestURL:     test.MustParseURL(fmt.Sprintf("http://example.com/%d", i)),
+				expirationTime: time.Now().Add(time.Hour),
+			})
+
+			cachedBytes := 0
+			for _, entries := range cache.entriesByURL {
+				for _, entry := range entries {
+					cachedBytes += len(entry.responseData)
+				}
+			}
+			require.LessOrEqual(t, cachedBytes, maxBytes)
+			require.Equal(t, cachedBytes, cache.currentSizeBytes)
+		}
+	})
 }
 
 // countingReader counts the number of bytes read from the underlying reader.
