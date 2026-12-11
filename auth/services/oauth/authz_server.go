@@ -441,27 +441,24 @@ func (s *authzServer) validateSubject(ctx context.Context, validationCtx *valida
 	return nil
 }
 
-// validate the authorization credentials according to §5.2.1.7
+// validate the credentials in the vcs claim according to §5.2.1.7.
+// Every credential must have the requester (jwt.iss) as credentialSubject.
+// NutsAuthorizationCredentials must also be valid and issued by the authorizer (jwt.sub).
+// Other credentials are not verified here: only their IDs end up in the access token,
+// they are resolved and verified from the authorizer's own credential store on introspection.
 func (s *authzServer) validateAuthorizationCredentials(context *validationContext) error {
-	// filter on authorization credentials
 	vcs, err := context.verifiableCredentials()
 	if err != nil {
 		return fmt.Errorf(errInvalidVCClaim, err)
 	}
-	j := 0
-	// also add all cred IDs to validationContext
-	context.credentialIDs = make([]string, len(vcs))
-	for i, vc := range vcs {
-		context.credentialIDs[i] = vc.ID.String()
-		if vc.IsType(*credential.NutsAuthorizationCredentialTypeURI) {
-			vcs[j] = vc
-			j++
+
+	for _, cred := range vcs {
+		if cred.ID == nil {
+			return fmt.Errorf(errInvalidVCClaim, errors.New("credential without ID"))
 		}
 	}
 
-	vcs = vcs[:j]
-
-	// no auth creds, return
+	// no creds, return
 	if len(vcs) == 0 {
 		return nil
 	}
@@ -470,28 +467,58 @@ func (s *authzServer) validateAuthorizationCredentials(context *validationContex
 	iss, _ := context.jwtBearerToken.Issuer()
 	sub, _ := context.jwtBearerToken.Subject()
 
-	for _, authCred := range vcs {
-		// first check if the VC is valid and if the signature is correct
-		if err := s.vcVerifier.Verify(authCred, true, true, &iat); err != nil {
-			return fmt.Errorf(errInvalidVCClaim, err)
+	for _, cred := range vcs {
+		if cred.IsType(*credential.NutsAuthorizationCredentialTypeURI) {
+			// first check if the VC is valid and if the signature is correct
+			if err := s.vcVerifier.Verify(cred, true, true, &iat); err != nil {
+				return fmt.Errorf(errInvalidVCClaim, err)
+			}
+
+			// The credential issuer equals the sub field of the JWT.
+			if cred.Issuer.String() != sub {
+				return fmt.Errorf("issuer %s of authorization credential with ID: %s does not match jwt.sub: %s", cred.Issuer.String(), cred.ID.String(), sub)
+			}
+
+			// The credential credentialSubject.id equals the iss field of the JWT.
+			subjectDID, err := credentialSubjectDID(cred)
+			if err != nil {
+				return fmt.Errorf(errInvalidVCClaim, err)
+			}
+			if subjectDID.String() != iss {
+				return fmt.Errorf("credentialSubject.ID %s of authorization credential with ID: %s does not match jwt.iss: %s", subjectDID, cred.ID.String(), iss)
+			}
+			continue
 		}
 
-		// The credential issuer equals the sub field of the JWT.
-		if authCred.Issuer.String() != sub {
-			return fmt.Errorf("issuer %s of authorization credential with ID: %s does not match jwt.sub: %s", authCred.Issuer.String(), authCred.ID.String(), sub)
-		}
-
-		// The credential credentialSubject.id equals the iss field of the JWT.
-		subjectDID, err := authCred.SubjectDID()
+		// Any other credential must be about the requester: its credentialSubject.id equals the iss field of the JWT.
+		subjectDID, err := credentialSubjectDID(cred)
 		if err != nil {
 			return fmt.Errorf(errInvalidVCClaim, err)
 		}
 		if subjectDID.String() != iss {
-			return fmt.Errorf("credentialSubject.ID %s of authorization credential with ID: %s does not match jwt.iss: %s", subjectDID, authCred.ID.String(), iss)
+			return fmt.Errorf(errInvalidVCClaim, fmt.Errorf("credentialSubject.ID %s of credential with ID: %s does not match jwt.iss: %s", subjectDID, cred.ID.String(), iss))
 		}
 	}
 
+	// all credentials are validated, add their IDs to the validationContext
+	context.credentialIDs = make([]string, len(vcs))
+	for i, cred := range vcs {
+		context.credentialIDs[i] = cred.ID.String()
+	}
+
 	return nil
+}
+
+// credentialSubjectDID returns the DID of the single credentialSubject of the given credential.
+func credentialSubjectDID(cred vc2.VerifiableCredential) (*did.DID, error) {
+	if len(cred.CredentialSubject) != 1 {
+		return nil, fmt.Errorf("credential with ID: %s must have exactly one credentialSubject", cred.ID.String())
+	}
+	subjectDID, err := cred.SubjectDID()
+	if err != nil {
+		return nil, fmt.Errorf("credential with ID: %s: %w", cred.ID.String(), err)
+	}
+	return subjectDID, nil
 }
 
 // parseAndValidateJwtBearerToken validates the jwt signature and returns the containing claims
