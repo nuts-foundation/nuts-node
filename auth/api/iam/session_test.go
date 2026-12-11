@@ -142,6 +142,36 @@ func TestPEXConsumer_Marshalling(t *testing.T) {
 	assert.Equal(t, consumer.SubmittedEnvelopes, actual.SubmittedEnvelopes)
 }
 
+func TestPEXConsumer_unfulfilled(t *testing.T) {
+	userPresentationDefinition := PresentationDefinition{
+		Id: "user",
+	}
+	orgPresentationDefinition := PresentationDefinition{
+		Id: "organization",
+	}
+	newConsumer := func() *PEXConsumer {
+		return newPEXConsumer(map[pe.WalletOwnerType]pe.PresentationDefinition{
+			pe.WalletOwnerOrganization: orgPresentationDefinition,
+			pe.WalletOwnerUser:         userPresentationDefinition,
+		})
+	}
+	t.Run("none fulfilled (sorted)", func(t *testing.T) {
+		v := newConsumer()
+		assert.Equal(t, []string{"organization", "user"}, v.unfulfilled())
+	})
+	t.Run("some fulfilled", func(t *testing.T) {
+		v := newConsumer()
+		v.Submissions[orgPresentationDefinition.Id] = PresentationSubmission{}
+		assert.Equal(t, []string{"user"}, v.unfulfilled())
+	})
+	t.Run("all fulfilled", func(t *testing.T) {
+		v := newConsumer()
+		v.Submissions[orgPresentationDefinition.Id] = PresentationSubmission{}
+		v.Submissions[userPresentationDefinition.Id] = PresentationSubmission{}
+		assert.Empty(t, v.unfulfilled())
+	})
+}
+
 func TestPEXConsumer_fulfill(t *testing.T) {
 	userPresentationDefinition := PresentationDefinition{
 		Id: "user",

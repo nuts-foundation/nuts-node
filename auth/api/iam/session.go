@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 
 	"github.com/nuts-foundation/nuts-node/v6/auth/oauth"
 
@@ -152,6 +153,19 @@ func (v *PEXConsumer) fulfill(submission pe.PresentationSubmission, envelope pe.
 func (v *PEXConsumer) isFulfilled(presentationDefinitionID string) bool {
 	_, fulfilled := v.Submissions[presentationDefinitionID]
 	return fulfilled
+}
+
+// unfulfilled returns the IDs of the required Presentation Definitions that have not been fulfilled yet, sorted.
+// It returns an empty slice if all required Presentation Definitions have been fulfilled.
+func (v *PEXConsumer) unfulfilled() []string {
+	result := make([]string, 0)
+	for _, definition := range v.RequiredPresentationDefinitions {
+		if !v.isFulfilled(definition.Id) {
+			result = append(result, definition.Id)
+		}
+	}
+	slices.Sort(result)
+	return result
 }
 
 // credentialMap returns a map of input descriptor ID to Verifiable Credential.
