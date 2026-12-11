@@ -92,7 +92,8 @@ A policy definition file is a JSON object. Each key is an OAuth2 scope (``exampl
      - one of these three
      - Presentation Definition for the credentials a service provider acting on behalf of a healthcare provider
        (the OAuth client in the RFC 7523 ``jwt-bearer`` flow) must present.
-       It applies only to outbound RFC 7523 token requests initiated by the node.
+       It is only used for outbound RFC 7523 token requests initiated by the node.
+       The node, as authorization server, rejects ``vp_token-bearer`` token requests for a scope whose profile defines it.
        Experimental: requires ``auth.experimental.jwtbearerclient`` (default ``false``), see below.
    * - ``user``
      - one of these three

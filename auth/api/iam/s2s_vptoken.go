@@ -88,6 +88,8 @@ func (r Wrapper) handleS2SAccessTokenRequest(ctx context.Context, clientID strin
 	// Note: the S2S flow takes a single presentation submission, so profiles that also define a user or service_provider
 	//       presentation definition can't be served by it. When server-side support for the service_provider VP
 	//       (see auth.experimental.jwtbearerclient) is added, this check stays valid: that VP would fulfill its definition.
+	// TODO: the service_provider presentation definition is experimental and might be changed or removed in the near future
+	//       (see #4080). Revisit whether it should be required here when that is decided.
 	if _, ok := credentialProfile.WalletOwnerMapping[pe.WalletOwnerOrganization]; !ok {
 		return nil, oauthError(oauth.InvalidScope, "no organization presentation definition for requested scope")
 	}
