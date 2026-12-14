@@ -30,7 +30,7 @@ The following options apply to the server commands below:
       --crypto.vault.timeout duration                 Timeout of client calls to Vault, in Golang time.Duration string format (e.g. 1s). (default 5s)
       --crypto.vault.token string                     The Vault token. If set it overwrites the VAULT_TOKEN env var.
       --datadir string                                Directory where the node stores its files. (default "./data")
-      --events.nats.hostname string                   Hostname for the NATS server (default "0.0.0.0")
+      --events.nats.hostname string                   Hostname for the NATS server (default "127.0.0.1")
       --events.nats.port int                          Port where the NATS server listens on (default 4222)
       --events.nats.storagedir string                 Directory where file-backed streams are stored in the NATS server
       --events.nats.timeout int                       Timeout for NATS server operations (default 30)

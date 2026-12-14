@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"github.com/nuts-foundation/nuts-node/v5/audit"
 	"github.com/nuts-foundation/nuts-node/v5/pki"
+	"math"
 	"net/url"
 	"sync"
 	"testing"
@@ -33,10 +34,8 @@ import (
 	"github.com/nuts-foundation/go-did/did"
 	"github.com/nuts-foundation/nuts-node/v5/core"
 	"github.com/nuts-foundation/nuts-node/v5/crypto"
-	"github.com/nuts-foundation/nuts-node/v5/crypto/hash"
 	"github.com/nuts-foundation/nuts-node/v5/events"
 	"github.com/nuts-foundation/nuts-node/v5/network"
-	"github.com/nuts-foundation/nuts-node/v5/network/dag"
 	"github.com/nuts-foundation/nuts-node/v5/storage"
 	"github.com/nuts-foundation/nuts-node/v5/test"
 	"github.com/nuts-foundation/nuts-node/v5/test/io"
@@ -193,14 +192,18 @@ func TestVDRIntegration_ConcurrencyTest(t *testing.T) {
 func TestVDRIntegration_ReprocessEvents(t *testing.T) {
 	ctx := setup(t)
 
-	// Publish a DID Document
-	didDoc, key, _ := ctx.docCreator.Create(audit.TestContext(), didservice.DefaultCreationOptions())
-	payload, _ := json.Marshal(didDoc)
-	unsignedTransaction, _ := dag.NewTransaction(hash.SHA256Sum(payload), didDocumentType, nil, nil, uint32(0))
-	signedTransaction, err := dag.NewTransactionSigner(ctx.cryptoInstance, key, true).Sign(audit.TestContext(), unsignedTransaction, time.Now())
+	// Create a DID Document, which publishes its transaction to the DAG
+	didDoc, _, err := ctx.vdr.Create(audit.TestContext(), didservice.DefaultCreationOptions())
 	require.NoError(t, err)
+	transactions, err := ctx.network.ListTransactionsInRange(0, math.MaxUint32)
+	require.NoError(t, err)
+	require.Len(t, transactions, 1)
+	payload, err := ctx.network.GetTransactionPayload(transactions[0].Ref())
+	require.NoError(t, err)
+
+	// Reprocess the transaction from the DAG
 	twp := events.TransactionWithPayload{
-		Transaction: signedTransaction,
+		Transaction: transactions[0],
 		Payload:     payload,
 	}
 	twpBytes, _ := json.Marshal(twp)
@@ -217,6 +220,7 @@ func TestVDRIntegration_ReprocessEvents(t *testing.T) {
 }
 
 type testContext struct {
+	network        network.Transactions
 	vdr            *VDR
 	eventPublisher events.Event
 	docCreator     didservice.Creator
@@ -293,6 +297,7 @@ func setup(t *testing.T) testContext {
 	})
 
 	return testContext{
+		network:        nutsNetwork,
 		vdr:            vdr,
 		eventPublisher: eventPublisher,
 		docCreator:     docCreator,

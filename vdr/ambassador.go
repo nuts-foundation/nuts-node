@@ -129,7 +129,30 @@ func (n *ambassador) handleReprocessEvent(msg *nats.Msg) {
 		return
 	}
 
-	if err := n.callback(twp.Transaction, twp.Payload); err != nil {
+	// Only take the transaction reference from the event. The transaction and payload are read from the local DAG,
+	// where the transaction signature and payload hash were verified when the transaction was received.
+	ref := twp.Transaction.Ref()
+	transaction, err := n.networkClient.GetTransaction(ref)
+	if err == nil && transaction == nil {
+		err = dag.ErrTransactionNotFound
+	}
+	if err != nil {
+		log.Logger().
+			WithError(err).
+			WithField(core.LogFieldTransactionRef, ref).
+			Error("Failed to process REPROCESS.application/did+json event: transaction not found in the DAG")
+		return
+	}
+	payload, err := n.networkClient.GetTransactionPayload(ref)
+	if err != nil {
+		log.Logger().
+			WithError(err).
+			WithField(core.LogFieldTransactionRef, ref).
+			Error("Failed to process REPROCESS.application/did+json event: payload not found in the DAG")
+		return
+	}
+
+	if err := n.callback(transaction, payload); err != nil {
 		log.Logger().
 			WithError(err).
 			Error("Failed to process REPROCESS.application/did+json event")
