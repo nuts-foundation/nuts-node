@@ -163,9 +163,34 @@ func (n ambassador) handleReprocessEvent(msg *nats.Msg) {
 		return
 	}
 
-	if len(twp.Payload) != 0 { // private TXs not intended for us
-		callback := n.getCallbackFn(twp.Transaction.PayloadType())
-		if err := callback(twp.Transaction, twp.Payload); err != nil {
+	// Only take the transaction reference from the event. The transaction and payload are read from the local DAG,
+	// where the transaction signature and payload hash were verified when the transaction was received.
+	ref := twp.Transaction.Ref()
+	transaction, err := n.networkClient.GetTransaction(ref)
+	if err == nil && transaction == nil {
+		err = dag.ErrTransactionNotFound
+	}
+	if err != nil {
+		log.Logger().
+			WithError(err).
+			WithField(core.LogFieldEventSubject, msg.Subject).
+			WithField(core.LogFieldTransactionRef, ref).
+			Error("Failed to process event: could not read transaction from the DAG")
+		return
+	}
+	payload, err := n.networkClient.GetTransactionPayload(ref)
+	if err != nil && !errors.Is(err, dag.ErrPayloadNotFound) {
+		log.Logger().
+			WithError(err).
+			WithField(core.LogFieldEventSubject, msg.Subject).
+			WithField(core.LogFieldTransactionRef, ref).
+			Error("Failed to process event: could not read payload from the DAG")
+		return
+	}
+
+	if len(payload) != 0 { // private TXs not intended for us
+		callback := n.getCallbackFn(transaction.PayloadType())
+		if err := callback(transaction, payload); err != nil {
 			log.Logger().
 				WithError(err).
 				WithField(core.LogFieldEventSubject, msg.Subject).

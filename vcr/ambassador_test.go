@@ -131,9 +131,13 @@ func TestAmbassador_handleReprocessEvent(t *testing.T) {
 	unsignedTransaction, _ := dag.NewTransaction(hash.SHA256Sum(payload), types.VcDocumentType, nil, nil, uint32(0))
 	signedTransaction, err := dag.NewTransactionSigner(ctx.crypto, kid, publicKey).Sign(audit.TestContext(), unsignedTransaction, time.Now())
 	require.NoError(t, err)
+	// the transaction and payload are read from the local DAG, not from the event
+	networkMock := ctx.vcr.network.(*network.MockTransactions)
+	networkMock.EXPECT().GetTransaction(signedTransaction.Ref()).Return(signedTransaction, nil)
+	networkMock.EXPECT().GetTransactionPayload(signedTransaction.Ref()).Return(payload, nil)
 	twp := events.TransactionWithPayload{
 		Transaction: signedTransaction,
-		Payload:     payload,
+		Payload:     []byte("payload from the event"),
 	}
 	twpBytes, _ := json.Marshal(twp)
 
@@ -146,6 +150,45 @@ func TestAmbassador_handleReprocessEvent(t *testing.T) {
 		_, err := ctx.vcr.Resolve(*vc.ID, nil)
 		return err == nil, nil
 	}, time.Second, "timeout while waiting for event to be processed")
+
+	t.Run("transaction that is not in the local DAG is ignored", func(t *testing.T) {
+		ctx := newMockContext(t)
+		lookedUp := make(chan struct{})
+		ctx.vcr.network.(*network.MockTransactions).EXPECT().GetTransaction(signedTransaction.Ref()).DoAndReturn(func(_ hash.SHA256Hash) (dag.Transaction, error) {
+			close(lookedUp)
+			return nil, dag.ErrTransactionNotFound
+		})
+
+		_, js, _ := ctx.vcr.eventManager.Pool().Acquire(context.Background())
+		_, err := js.Publish("REPROCESS.application/vc+json", twpBytes)
+		require.NoError(t, err)
+
+		select {
+		case <-lookedUp:
+		case <-time.After(5 * time.Second):
+			t.Fatal("transaction from the event was not looked up in the local DAG")
+		}
+	})
+	t.Run("transaction without payload in the local DAG is ignored", func(t *testing.T) {
+		ctx := newMockContext(t)
+		lookedUp := make(chan struct{})
+		networkMock := ctx.vcr.network.(*network.MockTransactions)
+		networkMock.EXPECT().GetTransaction(signedTransaction.Ref()).Return(signedTransaction, nil)
+		networkMock.EXPECT().GetTransactionPayload(signedTransaction.Ref()).DoAndReturn(func(_ hash.SHA256Hash) ([]byte, error) {
+			close(lookedUp)
+			return nil, dag.ErrPayloadNotFound
+		})
+
+		_, js, _ := ctx.vcr.eventManager.Pool().Acquire(context.Background())
+		_, err := js.Publish("REPROCESS.application/vc+json", twpBytes)
+		require.NoError(t, err)
+
+		select {
+		case <-lookedUp:
+		case <-time.After(5 * time.Second):
+			t.Fatal("payload of the transaction was not looked up in the local DAG")
+		}
+	})
 }
 
 func TestAmbassador_vcCallback(t *testing.T) {
