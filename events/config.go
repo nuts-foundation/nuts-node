@@ -38,9 +38,10 @@ type NatsConfig struct {
 func DefaultConfig() Config {
 	return Config{
 		Nats: NatsConfig{
-			Port:     4222,
-			Timeout:  30,
-			Hostname: "0.0.0.0",
+			Port:    4222,
+			Timeout: 30,
+			// The node is the only client of its NATS server, so it only needs to listen on the loopback interface.
+			Hostname: "127.0.0.1",
 		},
 	}
 }

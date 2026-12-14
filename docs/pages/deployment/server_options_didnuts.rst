@@ -46,7 +46,7 @@
       -
       -
     * - events.nats.hostname
-      - 0.0.0.0
+      - 127.0.0.1
       - Hostname for the NATS server
     * - events.nats.port
       - 4222
