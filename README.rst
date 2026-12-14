@@ -255,7 +255,7 @@ If your use case does not use these features, you can ignore this table.
     auth.irma.schememanager               pbdf                             IRMA schemeManager to use for attributes. Can be either 'pbdf' or 'irma-demo'.
     auth.irma.cors.origin                 []                               sets the allowed CORS origins for the IRMA server
     **Events**
-    events.nats.hostname                  0.0.0.0                          Hostname for the NATS server
+    events.nats.hostname                  127.0.0.1                        Hostname for the NATS server
     events.nats.port                      4222                             Port where the NATS server listens on
     events.nats.storagedir                                                 Directory where file-backed streams are stored in the NATS server
     events.nats.timeout                   30                               Timeout for NATS server operations
