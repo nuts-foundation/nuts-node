@@ -266,10 +266,12 @@ func TestAmbassador_handleReprocessEvent(t *testing.T) {
 		ctx.network.EXPECT().GetTransactionPayload(eventTX.Ref()).Return(didDocumentBytes, nil)
 		ctx.didStore.EXPECT().Add(gomock.Any(), toStoreTX(localTX)).DoAndReturn(func(document did.Document, _ didstore.Transaction) error {
 			assert.Equal(t, didDocument.ID, document.ID)
-			close(stored)
 			return nil
 		})
-		ctx.network.EXPECT().DiscoverServices(didDocument.ID)
+		// DiscoverServices is the last call of the handler, so the test only continues when the handler is done
+		ctx.network.EXPECT().DiscoverServices(didDocument.ID).Do(func(_ did.DID) {
+			close(stored)
+		})
 
 		publishReprocessEvent(t, ctx, events.TransactionWithPayload{Transaction: eventTX, Payload: []byte("payload from the event")})
 
