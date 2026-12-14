@@ -21,7 +21,6 @@ package vdr
 import (
 	"context"
 	crypto2 "crypto"
-	"encoding/json"
 	"fmt"
 	"github.com/nuts-foundation/nuts-node/v6/audit"
 	"github.com/nuts-foundation/nuts-node/v6/pki"
@@ -32,6 +31,7 @@ import (
 	"go.uber.org/mock/gomock"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,10 +39,8 @@ import (
 	"github.com/nuts-foundation/go-did/did"
 	"github.com/nuts-foundation/nuts-node/v6/core"
 	"github.com/nuts-foundation/nuts-node/v6/crypto"
-	"github.com/nuts-foundation/nuts-node/v6/crypto/hash"
 	"github.com/nuts-foundation/nuts-node/v6/events"
 	"github.com/nuts-foundation/nuts-node/v6/network"
-	"github.com/nuts-foundation/nuts-node/v6/network/dag"
 	"github.com/nuts-foundation/nuts-node/v6/storage"
 	"github.com/nuts-foundation/nuts-node/v6/test"
 	"github.com/nuts-foundation/nuts-node/v6/test/io"
@@ -214,33 +212,34 @@ func TestVDRIntegration_ConcurrencyTest(t *testing.T) {
 func TestVDRIntegration_ReprocessEvents(t *testing.T) {
 	ctx := setup(t)
 
-	// Publish a DID Document
-	docs, _, _ := ctx.vdr.Create(audit.TestContext(), didsubject.DefaultCreationOptions().With(didsubject.NutsLegacyNamingOption{}))
-	didDoc := &docs[0]
-	kid := didDoc.VerificationMethod[0].ID.String()
-	publicKey, _ := didDoc.VerificationMethod[0].PublicKey()
-	payload, _ := json.Marshal(didDoc)
-	unsignedTransaction, _ := dag.NewTransaction(hash.SHA256Sum(payload), didnuts.DIDDocumentType, nil, nil, uint32(0))
-	signedTransaction, err := dag.NewTransactionSigner(ctx.cryptoInstance, kid, publicKey).Sign(audit.TestContext(), unsignedTransaction, time.Now())
+	// Create a DID document, which adds its transaction to the DAG and the document to the DID store.
+	// The network notifies the VDR before Create returns, so no more documents are added after it.
+	_, _, err := ctx.vdr.Create(audit.TestContext(), didsubject.DefaultCreationOptions().With(didsubject.NutsLegacyNamingOption{}))
 	require.NoError(t, err)
-	twp := events.TransactionWithPayload{
-		Transaction: signedTransaction,
-		Payload:     payload,
-	}
-	twpBytes, _ := json.Marshal(twp)
+	addedBefore := ctx.documentsAdded.Load()
 
-	_, js, _ := ctx.eventPublisher.Pool().Acquire(context.Background())
-	_, err = js.Publish("REPROCESS.application/did+json", twpBytes)
-
+	_, err = ctx.network.Reprocess(context.Background(), didnuts.DIDDocumentType)
 	require.NoError(t, err)
 
 	test.WaitFor(t, func() (bool, error) {
-		_, _, err := ctx.didStore.Resolve(didDoc.ID, nil)
-		return err == nil, nil
-	}, 5*time.Second, "timeout while waiting for event to be processed")
+		return ctx.documentsAdded.Load() > addedBefore, nil
+	}, 5*time.Second, "timeout while waiting for the DID document to be reprocessed")
+}
+
+// countingStore counts the DID documents that are added to the DID store.
+type countingStore struct {
+	didstore.Store
+	added *atomic.Int32
+}
+
+func (s countingStore) Add(document did.Document, transaction didstore.Transaction) error {
+	defer s.added.Add(1)
+	return s.Store.Add(document, transaction)
 }
 
 type testContext struct {
+	network         network.Transactions
+	documentsAdded  *atomic.Int32
 	vdr             *Module
 	eventPublisher  events.Event
 	didStore        didstore.Store
@@ -277,7 +276,8 @@ func setup(t *testing.T) testContext {
 	require.NoError(t, cryptoInstance.Configure(nutsConfig))
 
 	// DID Store
-	didStore := didstore.TestStore(t, storageEngine)
+	documentsAdded := new(atomic.Int32)
+	didStore := countingStore{Store: didstore.TestStore(t, storageEngine), added: documentsAdded}
 
 	// Startup events
 	eventPublisher := events.NewTestManager(t)
@@ -317,6 +317,8 @@ func setup(t *testing.T) testContext {
 	})
 
 	return testContext{
+		network:         nutsNetwork,
+		documentsAdded:  documentsAdded,
 		vdr:             vdr,
 		eventPublisher:  eventPublisher,
 		didStore:        didStore,

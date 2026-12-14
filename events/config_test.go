@@ -30,7 +30,7 @@ func Test_DefaultConfig(t *testing.T) {
 		Nats: NatsConfig{
 			Port:     4222,
 			Timeout:  30,
-			Hostname: "0.0.0.0",
+			Hostname: "127.0.0.1",
 		},
 	}, DefaultConfig())
 }
