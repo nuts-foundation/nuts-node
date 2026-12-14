@@ -444,10 +444,10 @@ func (s *authzServer) validateSubject(ctx context.Context, validationCtx *valida
 }
 
 // validate the credentials in the vcs claim according to §5.2.1.7.
-// Every credential must have the requester (jwt.iss) as credentialSubject.
-// NutsAuthorizationCredentials must also be valid and issued by the authorizer (jwt.sub).
-// Other credentials are not verified here: only their IDs end up in the access token,
-// they are resolved and verified from the authorizer's own credential store on introspection.
+// Every credential must be valid (including its signature), have an ID that starts with the DID of its issuer,
+// and have the requester (jwt.iss) as credentialSubject.
+// NutsAuthorizationCredentials must also be issued by the authorizer (jwt.sub).
+// Only the IDs of the credentials end up in the access token.
 func (s *authzServer) validateAuthorizationCredentials(context *validationContext) error {
 	vcs, err := context.verifiableCredentials()
 	if err != nil {
@@ -470,12 +470,17 @@ func (s *authzServer) validateAuthorizationCredentials(context *validationContex
 	sub := context.jwtBearerToken.Subject()
 
 	for _, cred := range vcs {
-		if cred.IsType(*credential.NutsAuthorizationCredentialTypeURI) {
-			// first check if the VC is valid and if the signature is correct
-			if err := s.vcVerifier.Verify(cred, true, true, &iat); err != nil {
-				return fmt.Errorf(errInvalidVCClaim, err)
-			}
+		// first check if the VC is valid and if the signature is correct
+		if err := s.vcVerifier.Verify(cred, true, true, &iat); err != nil {
+			return fmt.Errorf(errInvalidVCClaim, err)
+		}
+		// The credential ID must start with the DID of its issuer.
+		// Otherwise, a credential could carry the ID of a credential of another issuer.
+		if err := validateCredentialID(cred); err != nil {
+			return fmt.Errorf(errInvalidVCClaim, err)
+		}
 
+		if cred.IsType(*credential.NutsAuthorizationCredentialTypeURI) {
 			// The credential issuer equals the sub field of the JWT.
 			if cred.Issuer.String() != sub {
 				return fmt.Errorf("issuer %s of authorization credential with ID: %s does not match jwt.sub: %s", cred.Issuer.String(), cred.ID.String(), sub)
@@ -508,6 +513,15 @@ func (s *authzServer) validateAuthorizationCredentials(context *validationContex
 		context.credentialIDs[i] = cred.ID.String()
 	}
 
+	return nil
+}
+
+// validateCredentialID checks that the ID of the credential starts with the DID of its issuer.
+func validateCredentialID(cred vc2.VerifiableCredential) error {
+	idDID, err := didservice.GetDIDFromURL(cred.ID.String())
+	if err != nil || idDID.String() != cred.Issuer.String() {
+		return fmt.Errorf("ID of credential with ID: %s must start with its issuer: %s", cred.ID.String(), cred.Issuer.String())
+	}
 	return nil
 }
 
