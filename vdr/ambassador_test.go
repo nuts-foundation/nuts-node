@@ -185,6 +185,77 @@ func TestAmbassador_handleReprocessEvent(t *testing.T) {
 
 		ctx.ambassador.handleReprocessEvent(&nats.Msg{Data: twpJson})
 	})
+
+	// publishReprocessEvent starts the ambassador on a real event manager and publishes the given event on the
+	// REPROCESS subject of DID documents, the way anything connected to the event stream can.
+	publishReprocessEvent := func(t *testing.T, ctx mockContext, twp events.TransactionWithPayload) {
+		ctx.ambassador.eventManager = events.NewTestManager(t)
+		ctx.network.EXPECT().WithPersistency()
+		ctx.network.EXPECT().Subscribe("vdr", gomock.Any(), gomock.Any(), gomock.Any())
+		require.NoError(t, ctx.ambassador.Start())
+
+		data, err := json.Marshal(twp)
+		require.NoError(t, err)
+		// the connection is shared with the ambassador's subscription and closed when the event manager shuts down
+		_, js, err := ctx.ambassador.eventManager.Pool().Acquire(context.Background())
+		require.NoError(t, err)
+		_, err = js.Publish(events.ReprocessStream+"."+didDocumentType, data)
+		require.NoError(t, err)
+	}
+
+	t.Run("transaction is read from the local DAG, not from the event", func(t *testing.T) {
+		ctx := newMockContext(t)
+		eventTX := dag.CreateTestTransactionWithJWK(1)
+		didDocument, signingKey, err := newDidDoc()
+		require.NoError(t, err)
+		didDocumentBytes, _ := json.Marshal(didDocument)
+		localTX := testTransaction{
+			signingKey:  signingKey,
+			signingTime: time.Now(),
+			ref:         eventTX.Ref(),
+			payloadHash: hash.SHA256Sum(didDocumentBytes),
+			payloadType: didDocumentType,
+		}
+		stored := make(chan struct{})
+		ctx.network.EXPECT().GetTransaction(eventTX.Ref()).Return(localTX, nil)
+		ctx.network.EXPECT().GetTransactionPayload(eventTX.Ref()).Return(didDocumentBytes, nil)
+		ctx.didStore.EXPECT().Add(gomock.Any(), toStoreTX(localTX)).DoAndReturn(func(document did.Document, _ didstore.Transaction) error {
+			assert.Equal(t, didDocument.ID, document.ID)
+			return nil
+		})
+		// DiscoverServices is the last call of the handler, so the test only continues when the handler is done
+		ctx.network.EXPECT().DiscoverServices(didDocument.ID).Do(func(_ did.DID) {
+			close(stored)
+		})
+
+		publishReprocessEvent(t, ctx, events.TransactionWithPayload{Transaction: eventTX, Payload: []byte("payload from the event")})
+
+		select {
+		case <-stored:
+		case <-time.After(5 * time.Second):
+			t.Fatal("DID document from the local DAG was not stored")
+		}
+	})
+	t.Run("transaction that is not in the local DAG is ignored", func(t *testing.T) {
+		ctx := newMockContext(t)
+		eventTX := dag.CreateTestTransactionWithJWK(1)
+		didDocument, _, err := newDidDoc()
+		require.NoError(t, err)
+		didDocumentBytes, _ := json.Marshal(didDocument)
+		lookedUp := make(chan struct{})
+		ctx.network.EXPECT().GetTransaction(eventTX.Ref()).DoAndReturn(func(_ hash.SHA256Hash) (dag.Transaction, error) {
+			close(lookedUp)
+			return nil, dag.ErrTransactionNotFound
+		})
+
+		publishReprocessEvent(t, ctx, events.TransactionWithPayload{Transaction: eventTX, Payload: didDocumentBytes})
+
+		select {
+		case <-lookedUp:
+		case <-time.After(5 * time.Second):
+			t.Fatal("transaction from the event was not looked up in the local DAG")
+		}
+	})
 }
 
 func TestAmbassador_handleNetworkEvent(t *testing.T) {

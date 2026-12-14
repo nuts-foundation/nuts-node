@@ -20,12 +20,12 @@ package vdr
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"github.com/nuts-foundation/nuts-node/v5/audit"
 	"github.com/nuts-foundation/nuts-node/v5/pki"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,10 +33,8 @@ import (
 	"github.com/nuts-foundation/go-did/did"
 	"github.com/nuts-foundation/nuts-node/v5/core"
 	"github.com/nuts-foundation/nuts-node/v5/crypto"
-	"github.com/nuts-foundation/nuts-node/v5/crypto/hash"
 	"github.com/nuts-foundation/nuts-node/v5/events"
 	"github.com/nuts-foundation/nuts-node/v5/network"
-	"github.com/nuts-foundation/nuts-node/v5/network/dag"
 	"github.com/nuts-foundation/nuts-node/v5/storage"
 	"github.com/nuts-foundation/nuts-node/v5/test"
 	"github.com/nuts-foundation/nuts-node/v5/test/io"
@@ -193,30 +191,34 @@ func TestVDRIntegration_ConcurrencyTest(t *testing.T) {
 func TestVDRIntegration_ReprocessEvents(t *testing.T) {
 	ctx := setup(t)
 
-	// Publish a DID Document
-	didDoc, key, _ := ctx.docCreator.Create(audit.TestContext(), didservice.DefaultCreationOptions())
-	payload, _ := json.Marshal(didDoc)
-	unsignedTransaction, _ := dag.NewTransaction(hash.SHA256Sum(payload), didDocumentType, nil, nil, uint32(0))
-	signedTransaction, err := dag.NewTransactionSigner(ctx.cryptoInstance, key, true).Sign(audit.TestContext(), unsignedTransaction, time.Now())
+	// Create a DID document, which adds its transaction to the DAG and the document to the DID store.
+	// The network notifies the VDR before Create returns, so no more documents are added after it.
+	_, _, err := ctx.vdr.Create(audit.TestContext(), didservice.DefaultCreationOptions())
 	require.NoError(t, err)
-	twp := events.TransactionWithPayload{
-		Transaction: signedTransaction,
-		Payload:     payload,
-	}
-	twpBytes, _ := json.Marshal(twp)
+	addedBefore := ctx.documentsAdded.Load()
 
-	_, js, _ := ctx.eventPublisher.Pool().Acquire(context.Background())
-	_, err = js.Publish("REPROCESS.application/did+json", twpBytes)
-
+	_, err = ctx.network.Reprocess(context.Background(), didDocumentType)
 	require.NoError(t, err)
 
 	test.WaitFor(t, func() (bool, error) {
-		_, _, err := ctx.docResolver.Resolve(didDoc.ID, nil)
-		return err == nil, nil
-	}, 5*time.Second, "timeout while waiting for event to be processed")
+		return ctx.documentsAdded.Load() > addedBefore, nil
+	}, 5*time.Second, "timeout while waiting for the DID document to be reprocessed")
+}
+
+// countingStore counts the DID documents that are added to the DID store.
+type countingStore struct {
+	didstore.Store
+	added *atomic.Int32
+}
+
+func (s countingStore) Add(document did.Document, transaction didstore.Transaction) error {
+	defer s.added.Add(1)
+	return s.Store.Add(document, transaction)
 }
 
 type testContext struct {
+	network        network.Transactions
+	documentsAdded *atomic.Int32
 	vdr            *VDR
 	eventPublisher events.Event
 	docCreator     didservice.Creator
@@ -252,7 +254,8 @@ func setup(t *testing.T) testContext {
 	}
 
 	// DID Store
-	didStore := didstore.NewTestStore(t)
+	documentsAdded := new(atomic.Int32)
+	didStore := countingStore{Store: didstore.NewTestStore(t), added: documentsAdded}
 	docResolver := didservice.Resolver{Store: didStore}
 	docCreator := didservice.Creator{KeyStore: cryptoInstance}
 
@@ -293,6 +296,8 @@ func setup(t *testing.T) testContext {
 	})
 
 	return testContext{
+		network:        nutsNetwork,
+		documentsAdded: documentsAdded,
 		vdr:            vdr,
 		eventPublisher: eventPublisher,
 		docCreator:     docCreator,
