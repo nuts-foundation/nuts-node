@@ -20,13 +20,12 @@ package vdr
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"github.com/nuts-foundation/nuts-node/v5/audit"
 	"github.com/nuts-foundation/nuts-node/v5/pki"
-	"math"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -192,35 +191,34 @@ func TestVDRIntegration_ConcurrencyTest(t *testing.T) {
 func TestVDRIntegration_ReprocessEvents(t *testing.T) {
 	ctx := setup(t)
 
-	// Create a DID Document, which publishes its transaction to the DAG
-	didDoc, _, err := ctx.vdr.Create(audit.TestContext(), didservice.DefaultCreationOptions())
+	// Create a DID document, which adds its transaction to the DAG and the document to the DID store.
+	// The network notifies the VDR before Create returns, so no more documents are added after it.
+	_, _, err := ctx.vdr.Create(audit.TestContext(), didservice.DefaultCreationOptions())
 	require.NoError(t, err)
-	transactions, err := ctx.network.ListTransactionsInRange(0, math.MaxUint32)
-	require.NoError(t, err)
-	require.Len(t, transactions, 1)
-	payload, err := ctx.network.GetTransactionPayload(transactions[0].Ref())
-	require.NoError(t, err)
+	addedBefore := ctx.documentsAdded.Load()
 
-	// Reprocess the transaction from the DAG
-	twp := events.TransactionWithPayload{
-		Transaction: transactions[0],
-		Payload:     payload,
-	}
-	twpBytes, _ := json.Marshal(twp)
-
-	_, js, _ := ctx.eventPublisher.Pool().Acquire(context.Background())
-	_, err = js.Publish("REPROCESS.application/did+json", twpBytes)
-
+	_, err = ctx.network.Reprocess(context.Background(), didDocumentType)
 	require.NoError(t, err)
 
 	test.WaitFor(t, func() (bool, error) {
-		_, _, err := ctx.docResolver.Resolve(didDoc.ID, nil)
-		return err == nil, nil
-	}, 5*time.Second, "timeout while waiting for event to be processed")
+		return ctx.documentsAdded.Load() > addedBefore, nil
+	}, 5*time.Second, "timeout while waiting for the DID document to be reprocessed")
+}
+
+// countingStore counts the DID documents that are added to the DID store.
+type countingStore struct {
+	didstore.Store
+	added *atomic.Int32
+}
+
+func (s countingStore) Add(document did.Document, transaction didstore.Transaction) error {
+	defer s.added.Add(1)
+	return s.Store.Add(document, transaction)
 }
 
 type testContext struct {
 	network        network.Transactions
+	documentsAdded *atomic.Int32
 	vdr            *VDR
 	eventPublisher events.Event
 	docCreator     didservice.Creator
@@ -256,7 +254,8 @@ func setup(t *testing.T) testContext {
 	}
 
 	// DID Store
-	didStore := didstore.NewTestStore(t)
+	documentsAdded := new(atomic.Int32)
+	didStore := countingStore{Store: didstore.NewTestStore(t), added: documentsAdded}
 	docResolver := didservice.Resolver{Store: didStore}
 	docCreator := didservice.Creator{KeyStore: cryptoInstance}
 
@@ -298,6 +297,7 @@ func setup(t *testing.T) testContext {
 
 	return testContext{
 		network:        nutsNetwork,
+		documentsAdded: documentsAdded,
 		vdr:            vdr,
 		eventPublisher: eventPublisher,
 		docCreator:     docCreator,
