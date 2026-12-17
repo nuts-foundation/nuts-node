@@ -110,21 +110,35 @@ func NewLDProof(options ProofOptions) *LDProof {
 // Verify verifies the correctness of the signature value in the LDProof given a document, signature suite and a public key.
 // Note that the document must not contain a proof
 func (p LDProof) Verify(document Document, suite signature.Suite, key crypto.PublicKey) error {
-	canonicalDocument, err := suite.CanonicalizeDocument(document)
+	tbv, err := p.Digest(document, suite)
 	if err != nil {
 		return err
+	}
+	return p.VerifyDigest(tbv, key)
+}
+
+// Digest canonicalizes the document and the proof options, and returns the digest that is covered by the signature.
+// Note that the document must not contain a proof
+func (p LDProof) Digest(document Document, suite signature.Suite) ([]byte, error) {
+	canonicalDocument, err := suite.CanonicalizeDocument(document)
+	if err != nil {
+		return nil, err
 	}
 
 	preparedProof, err := p.asCanonicalizableMap()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	canonicalProof, err := suite.CanonicalizeDocument(preparedProof)
 	if err != nil {
-		return fmt.Errorf("unable to canonicalize proof: %w", err)
+		return nil, fmt.Errorf("unable to canonicalize proof: %w", err)
 	}
 
-	tbv := append(suite.CalculateDigest(canonicalProof), suite.CalculateDigest(canonicalDocument)...)
+	return append(suite.CalculateDigest(canonicalProof), suite.CalculateDigest(canonicalDocument)...), nil
+}
+
+// VerifyDigest verifies the signature value in the LDProof, given the result of Digest and a public key.
+func (p LDProof) VerifyDigest(tbv []byte, key crypto.PublicKey) error {
 	// the proof must be correct
 	alg, err := nutsCrypto.SignatureAlgorithm(key)
 	if err != nil {

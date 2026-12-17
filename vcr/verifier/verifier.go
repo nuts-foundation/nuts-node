@@ -92,8 +92,9 @@ func (e VerificationError) Error() string {
 func NewVerifier(store Store, keyResolver resolver.KeyResolver, jsonldManager jsonld.JSONLD, trustConfig *trust.Config, credentialStatus *revocation.StatusList2021, pkiValidator pki.Validator) Verifier {
 	v := &verifier{store: store, keyResolver: keyResolver, jsonldManager: jsonldManager, trustConfig: trustConfig,
 		signatureVerifier: signatureVerifier{
-			keyResolver:   keyResolver,
-			jsonldManager: jsonldManager,
+			keyResolver:       keyResolver,
+			jsonldManager:     jsonldManager,
+			credentialDigests: newDigestCache(maxCachedDigests),
 		},
 		credentialStatus: credentialStatus,
 		pkiValidator:     pkiValidator,

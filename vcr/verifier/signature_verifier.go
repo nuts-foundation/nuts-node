@@ -39,6 +39,8 @@ import (
 type signatureVerifier struct {
 	keyResolver   resolver.KeyResolver
 	jsonldManager jsonld.JSONLD
+	// credentialDigests is optional, digests are not cached if it's nil.
+	credentialDigests *digestCache
 }
 
 var ExtractProtectedHeaders = crypto.ExtractProtectedHeaders
@@ -66,7 +68,7 @@ var vpJWTProfile = &crypto.JWTProfile{
 func (sv *signatureVerifier) VerifySignature(credentialToVerify vc.VerifiableCredential, validateAt *time.Time) error {
 	switch credentialToVerify.Format() {
 	case vc.JSONLDCredentialProofFormat:
-		return sv.jsonldProof(credentialToVerify, credentialToVerify.Issuer.String(), validateAt)
+		return sv.jsonldProof(credentialToVerify, credentialToVerify.Issuer.String(), validateAt, sv.credentialDigests)
 	case vc.JWTCredentialProofFormat:
 		return sv.jwtSignature(credentialToVerify.Raw(), credentialToVerify.Issuer.String(), validateAt, vcJWTProfile)
 	default:
@@ -83,7 +85,8 @@ func (sv *signatureVerifier) VerifyVPSignature(presentation vc.VerifiablePresent
 
 	switch presentation.Format() {
 	case vc.JSONLDPresentationProofFormat:
-		return sv.jsonldProof(presentation, signerDID.String(), validateAt)
+		// presentations are normally used once, so caching their digests is of no use
+		return sv.jsonldProof(presentation, signerDID.String(), validateAt, nil)
 	case vc.JWTPresentationProofFormat:
 		return sv.jwtSignature(presentation.Raw(), signerDID.String(), validateAt, vpJWTProfile)
 	default:
@@ -92,7 +95,7 @@ func (sv *signatureVerifier) VerifyVPSignature(presentation vc.VerifiablePresent
 }
 
 // jsonldProof implements the Proof Verification Algorithm: https://w3c-ccg.github.io/data-integrity-spec/#proof-verification-algorithm
-func (sv *signatureVerifier) jsonldProof(documentToVerify any, issuer string, at *time.Time) error {
+func (sv *signatureVerifier) jsonldProof(documentToVerify any, issuer string, at *time.Time, digests *digestCache) error {
 	signedDocument, err := proof.NewSignedDocument(documentToVerify)
 	if err != nil {
 		return newVerificationError("invalid LD-JSON document: %w", err)
@@ -132,9 +135,23 @@ func (sv *signatureVerifier) jsonldProof(documentToVerify any, issuer string, at
 	}
 
 	// verify signature
-	err = ldProof.Verify(signedDocument.DocumentWithoutProof(), signature.JSONWebSignature2020{ContextLoader: sv.jsonldManager.DocumentLoader()}, signingKey)
+	cacheKey, err := newDigestCacheKey(signedDocument)
 	if err != nil {
+		return newVerificationError("invalid LD-JSON document: %w", err)
+	}
+	digest, cached := digests.get(cacheKey)
+	if !cached {
+		digest, err = ldProof.Digest(signedDocument.DocumentWithoutProof(), signature.JSONWebSignature2020{ContextLoader: sv.jsonldManager.DocumentLoader()})
+		if err != nil {
+			return newVerificationError("invalid signature: %w", err)
+		}
+	}
+	if err = ldProof.VerifyDigest(digest, signingKey); err != nil {
 		return newVerificationError("invalid signature: %w", err)
+	}
+	if !cached {
+		// only after verification, so documents with an invalid signature can't push out valid ones
+		digests.put(cacheKey, digest)
 	}
 	return nil
 }
