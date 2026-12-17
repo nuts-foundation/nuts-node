@@ -346,15 +346,12 @@ func (r Wrapper) IntrospectAccessToken(ctx context.Context, request IntrospectAc
 		return nil, core.Error(http.StatusUnsupportedMediaType, "Content-Type MUST be set to application/x-www-form-urlencoded")
 	}
 	input := request.Body.Token
-	response, err := r.introspectAccessToken(input)
+	response, err := r.introspectAccessToken(input, false)
 	if err != nil {
 		return nil, err
 	} else if response == nil {
 		return IntrospectAccessToken200JSONResponse{}, nil
 	}
-	response.Vps = nil
-	response.PresentationDefinitions = nil
-	response.PresentationSubmissions = nil
 	return IntrospectAccessToken200JSONResponse(*response), nil
 }
 
@@ -366,7 +363,7 @@ func (r Wrapper) IntrospectAccessTokenExtended(ctx context.Context, request Intr
 		return nil, core.Error(http.StatusUnsupportedMediaType, "Content-Type MUST be set to application/x-www-form-urlencoded")
 	}
 	input := request.Body.Token
-	response, err := r.introspectAccessToken(input)
+	response, err := r.introspectAccessToken(input, true)
 	if err != nil {
 		return nil, err
 	} else if response == nil {
@@ -375,7 +372,9 @@ func (r Wrapper) IntrospectAccessTokenExtended(ctx context.Context, request Intr
 	return IntrospectAccessTokenExtended200JSONResponse(*response), nil
 }
 
-func (r Wrapper) introspectAccessToken(input string) (*ExtendedTokenIntrospectionResponse, error) {
+// introspectAccessToken returns the details of the access token, or nil if it's not active.
+// The presentations, presentation definitions and presentation submissions are only loaded and returned if extended is true.
+func (r Wrapper) introspectAccessToken(input string, extended bool) (*ExtendedTokenIntrospectionResponse, error) {
 	// Validate token
 	if input == "" {
 		// Return 200 + 'Active = false' when token is invalid or malformed
@@ -384,7 +383,11 @@ func (r Wrapper) introspectAccessToken(input string) (*ExtendedTokenIntrospectio
 	}
 
 	token := AccessToken{}
-	if err := r.accessTokenServerStore().Get(input, &token); err != nil {
+	var target any = &token
+	if !extended {
+		target = (*accessTokenWithoutPresentations)(&token)
+	}
+	if err := r.accessTokenServerStore().Get(input, target); err != nil {
 		// Return 200 + 'Active = false' when token is invalid or malformed
 		if errors.Is(err, storage.ErrNotFound) {
 			log.Logger().Debug("IntrospectAccessToken: token not found (unknown or expired)")
@@ -420,16 +423,18 @@ func (r Wrapper) introspectAccessToken(input string) (*ExtendedTokenIntrospectio
 	iat := int(token.IssuedAt.Unix())
 	exp := int(token.Expiration.Unix())
 	response := ExtendedTokenIntrospectionResponse{
-		Active:                  true,
-		Cnf:                     cnf,
-		Iat:                     &iat,
-		Exp:                     &exp,
-		Iss:                     &token.Issuer,
-		ClientId:                &token.ClientId,
-		Scope:                   &token.Scope,
-		Vps:                     &token.VPToken,
-		PresentationDefinitions: &token.PresentationDefinitions,
-		PresentationSubmissions: &token.PresentationSubmissions,
+		Active:   true,
+		Cnf:      cnf,
+		Iat:      &iat,
+		Exp:      &exp,
+		Iss:      &token.Issuer,
+		ClientId: &token.ClientId,
+		Scope:    &token.Scope,
+	}
+	if extended {
+		response.Vps = &token.VPToken
+		response.PresentationDefinitions = &token.PresentationDefinitions
+		response.PresentationSubmissions = &token.PresentationSubmissions
 	}
 
 	if token.InputDescriptorConstraintIdMap != nil {

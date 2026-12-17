@@ -19,6 +19,7 @@
 package iam
 
 import (
+	"encoding/json"
 	"fmt"
 	"github.com/nuts-foundation/nuts-node/v6/auth/oauth"
 	"github.com/nuts-foundation/nuts-node/v6/core/to"
@@ -57,6 +58,29 @@ type AccessToken struct {
 	PresentationSubmissions map[string]pe.PresentationSubmission `json:"presentation_submissions,omitempty"`
 	// PresentationDefinitions that were required by the verifier to fulfill the request.
 	PresentationDefinitions pe.WalletOwnerMapping `json:"presentation_definitions,omitempty"`
+}
+
+// accessTokenWithoutPresentations is an AccessToken that skips the presentations and the accompanying definitions and submissions
+// when unmarshalling it from JSON. These are expensive to parse, and not always needed.
+type accessTokenWithoutPresentations AccessToken
+
+func (t *accessTokenWithoutPresentations) UnmarshalJSON(data []byte) error {
+	type alias accessTokenWithoutPresentations
+	// fields of the outer struct take precedence over those of the embedded struct
+	target := struct {
+		*alias
+		VPToken                 skipJSON `json:"vp_token"`
+		PresentationSubmissions skipJSON `json:"presentation_submissions"`
+		PresentationDefinitions skipJSON `json:"presentation_definitions"`
+	}{alias: (*alias)(t)}
+	return json.Unmarshal(data, &target)
+}
+
+// skipJSON ignores the JSON value it is unmarshalled from.
+type skipJSON struct{}
+
+func (skipJSON) UnmarshalJSON([]byte) error {
+	return nil
 }
 
 // createAccessToken is used in both the s2s and openid4vp flows
