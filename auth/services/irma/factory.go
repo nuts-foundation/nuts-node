@@ -70,6 +70,7 @@ func NewSignerAndVerifier(cfg Config) (*Signer, *Verifier, error) {
 		}, &Verifier{
 			IrmaConfig: irmaConfig,
 			Templates:  contract.StandardContractTemplates,
+			strictMode: cfg.Production,
 		}, nil
 }
 
