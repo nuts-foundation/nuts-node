@@ -21,10 +21,8 @@ package iam
 import (
 	"bytes"
 	"context"
-	"crypto"
 	"crypto/sha256"
 	"embed"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -405,18 +403,15 @@ func (r Wrapper) introspectAccessToken(input string, extended bool) (*ExtendedTo
 	}
 
 	// Optional:
-	// Use DPoP from token to generate JWK thumbprint for public key
-	// deserialization of the DPoP struct from the accessTokenServerStore triggers validation of the DPoP header
-	// SHA256 hashing won't fail.
+	// if the token is bound to a DPoP key, return the thumbprint of that key.
+	// The DPoP proof itself was verified when the token was requested.
 	var cnf *Cnf
-	if token.DPoP != nil {
-		key, ok := token.DPoP.Headers.JWK()
-		if !ok {
-			return nil, errors.New("DPoP header is missing the jwk")
-		}
-		hash, _ := key.Thumbprint(crypto.SHA256)
-		base64Hash := base64.RawURLEncoding.EncodeToString(hash)
-		cnf = &Cnf{Jkt: base64Hash}
+	thumbprint, err := token.dpopThumbprint()
+	if err != nil {
+		return nil, err
+	}
+	if thumbprint != "" {
+		cnf = &Cnf{Jkt: thumbprint}
 	}
 
 	// Create and return introspection response

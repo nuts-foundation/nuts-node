@@ -19,7 +19,10 @@
 package iam
 
 import (
+	stdCrypto "crypto"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/nuts-foundation/nuts-node/v6/auth/oauth"
 	"github.com/nuts-foundation/nuts-node/v6/core/to"
@@ -33,6 +36,9 @@ import (
 type AccessToken struct {
 	// DPoP is the proof-of-possession of the key for the DID of the entity requesting the access token.
 	DPoP *dpop.DPoP `json:"dpop"`
+	// DPoPThumbprint is the base64url encoded SHA-256 thumbprint of the key in DPoP, which the access token is bound to.
+	// It is empty for access tokens that were issued by a version that did not store it, use dpopThumbprint() instead.
+	DPoPThumbprint string `json:"dpop_jkt,omitempty"`
 	// Token is the access token
 	Token string `json:"token"`
 	// Issuer and Subject of a token are always the same.
@@ -60,8 +66,25 @@ type AccessToken struct {
 	PresentationDefinitions pe.WalletOwnerMapping `json:"presentation_definitions,omitempty"`
 }
 
+// dpopThumbprint returns the thumbprint of the DPoP key the access token is bound to, or an empty string if it's not bound to a key.
+func (t AccessToken) dpopThumbprint() (string, error) {
+	if t.DPoPThumbprint != "" || t.DPoP == nil {
+		return t.DPoPThumbprint, nil
+	}
+	key, ok := t.DPoP.Headers.JWK()
+	if !ok {
+		return "", errors.New("DPoP header is missing the jwk")
+	}
+	thumbprint, err := key.Thumbprint(stdCrypto.SHA256)
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(thumbprint), nil
+}
+
 // accessTokenWithoutPresentations is an AccessToken that skips the presentations and the accompanying definitions and submissions
 // when unmarshalling it from JSON. These are expensive to parse, and not always needed.
+// The same goes for the DPoP proof, since parsing it verifies its signature. It's only parsed if DPoPThumbprint is not set.
 type accessTokenWithoutPresentations AccessToken
 
 func (t *accessTokenWithoutPresentations) UnmarshalJSON(data []byte) error {
@@ -69,11 +92,18 @@ func (t *accessTokenWithoutPresentations) UnmarshalJSON(data []byte) error {
 	// fields of the outer struct take precedence over those of the embedded struct
 	target := struct {
 		*alias
-		VPToken                 skipJSON `json:"vp_token"`
-		PresentationSubmissions skipJSON `json:"presentation_submissions"`
-		PresentationDefinitions skipJSON `json:"presentation_definitions"`
+		VPToken                 skipJSON        `json:"vp_token"`
+		PresentationSubmissions skipJSON        `json:"presentation_submissions"`
+		PresentationDefinitions skipJSON        `json:"presentation_definitions"`
+		DPoP                    json.RawMessage `json:"dpop"`
 	}{alias: (*alias)(t)}
-	return json.Unmarshal(data, &target)
+	if err := json.Unmarshal(data, &target); err != nil {
+		return err
+	}
+	if t.DPoPThumbprint != "" || len(target.DPoP) == 0 {
+		return nil
+	}
+	return json.Unmarshal(target.DPoP, &t.DPoP)
 }
 
 // skipJSON ignores the JSON value it is unmarshalled from.
@@ -105,6 +135,9 @@ func (r Wrapper) createAccessToken(issuerURL string, clientID string, issueTime 
 		PresentationSubmissions:        pexState.Submissions,
 		PresentationDefinitions:        pexState.RequiredPresentationDefinitions,
 		InputDescriptorConstraintIdMap: fieldsMap,
+	}
+	if accessToken.DPoPThumbprint, err = accessToken.dpopThumbprint(); err != nil {
+		return nil, err
 	}
 	for _, envelope := range pexState.SubmittedEnvelopes {
 		accessToken.VPToken = append(accessToken.VPToken, envelope.Presentations...)

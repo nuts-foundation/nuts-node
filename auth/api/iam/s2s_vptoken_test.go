@@ -661,6 +661,7 @@ func TestWrapper_createAccessToken(t *testing.T) {
 		err = ctx.client.accessTokenServerStore().Get(accessToken.AccessToken, &storedToken)
 		require.NoError(t, err)
 		assert.Equal(t, accessToken.AccessToken, storedToken.Token)
+		assert.NotEmpty(t, storedToken.DPoPThumbprint)
 		assert.Equal(t, submission, storedToken.PresentationSubmissions["definitive"])
 		assert.Equal(t, definition, storedToken.PresentationDefinitions[pe.WalletOwnerOrganization])
 		assert.Equal(t, []interface{}{"NutsOrganizationCredential", "VerifiableCredential"}, storedToken.InputDescriptorConstraintIdMap["credential_type"])
