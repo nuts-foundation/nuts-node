@@ -52,6 +52,8 @@ type SqlManager struct {
 	KeyStore       nutsCrypto.KeyStore
 	// PreferredOrder is the order in which the methods are preferred, which dictates the order in which they are returned.
 	PreferredOrder []string
+	// DocumentCache is optional. It's cleared when a DID document changes.
+	DocumentCache *DocumentCache
 }
 
 func New(db *gorm.DB, methodManagers map[string]MethodManager, keyStore nutsCrypto.KeyStore, preferredOrder []string) *SqlManager {
@@ -455,6 +457,9 @@ func (r *SqlManager) transactionHelper(ctx context.Context, operation func(tx *g
 	}); err != nil {
 		return err
 	}
+	// the new versions can be resolved from here, and are removed again below if the commit fails
+	r.DocumentCache.Clear()
+	defer r.DocumentCache.Clear()
 
 	// Call commit for all managers on the created docs
 	var errManager error
@@ -560,6 +565,7 @@ func NewIDForService(service did.Service) string {
 // All DID Document versions that are part of the same transaction_id will be deleted.
 // This works because did:web is always committed and did:nuts might not be. So the DB state actually only depends on the result of the did:nuts network operation result.
 func (r *SqlManager) Rollback(ctx context.Context) {
+	defer r.DocumentCache.Clear()
 	updatedAt := time.Now().Add(-time.Minute).Unix()
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		changes := make([]orm.DIDChangeLog, 0)
@@ -656,6 +662,7 @@ func sortDIDDocumentsByMethod(list []did.Document, methodOrder []string) {
 }
 
 func (r *SqlManager) MigrateDIDHistoryToSQL(id did.DID, subject string, getHistory func(id did.DID, sinceVersion int) ([]orm.MigrationDocument, error)) error {
+	defer r.DocumentCache.Clear()
 	latestSQLVersion := -1 // -1 means it's a new DID
 	latestORMDocument, err := NewDIDDocumentManager(r.DB).Latest(id, nil)
 	if err != nil {
@@ -729,6 +736,7 @@ func (r *SqlManager) MigrateDIDHistoryToSQL(id did.DID, subject string, getHisto
 }
 
 func (r *SqlManager) MigrateAddWebToNuts(ctx context.Context, id did.DID) error {
+	defer r.DocumentCache.Clear()
 	// get subject
 	// TODO: this should only run on migrations, so could use 'subject = id.String()'
 	var subject string

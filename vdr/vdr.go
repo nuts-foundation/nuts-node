@@ -165,7 +165,8 @@ func (r *Module) Configure(config core.ServerConfig) error {
 	r.didResolver.(*resolver.DIDResolverRouter).Register(didkey.MethodName, didkey.NewResolver())
 	r.didResolver.(*resolver.DIDResolverRouter).Register(didx509.MethodName, didx509.NewResolver())
 	// Register DID resolver and DID methods we can resolve
-	r.ownedDIDResolver = didsubject.Resolver{DB: db}
+	documentCache := didsubject.NewDocumentCache()
+	r.ownedDIDResolver = didsubject.Resolver{DB: db, Cache: documentCache}
 
 	r.documentOwner = &MultiDocumentOwner{
 		DocumentOwners: []didsubject.DocumentOwner{
@@ -207,7 +208,9 @@ func (r *Module) Configure(config core.ServerConfig) error {
 		r.didResolver.(*resolver.DIDResolverRouter).Register(didweb.MethodName, webResolver)
 	}
 
-	r.Manager = didsubject.New(db, methodManagers, r.keyStore, r.supportedDIDMethods)
+	manager := didsubject.New(db, methodManagers, r.keyStore, r.supportedDIDMethods)
+	manager.DocumentCache = documentCache
+	r.Manager = manager
 
 	// Initiate the routines for auto-updating the data.
 	if r.networkAmbassador != nil {

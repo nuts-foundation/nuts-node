@@ -21,6 +21,7 @@ package didsubject
 import (
 	"errors"
 	"github.com/nuts-foundation/go-did/did"
+	"github.com/nuts-foundation/nuts-node/v6/storage/orm"
 	"github.com/nuts-foundation/nuts-node/v6/vdr/resolver"
 	"gorm.io/gorm"
 	"time"
@@ -28,6 +29,8 @@ import (
 
 type Resolver struct {
 	DB *gorm.DB
+	// Cache is optional. It must be the same instance as used by the SqlManager that changes the documents.
+	Cache *DocumentCache
 }
 
 var _ resolver.DIDResolver = (*Resolver)(nil)
@@ -39,7 +42,15 @@ func (r Resolver) Resolve(id did.DID, metadata *resolver.ResolveMetadata) (*did.
 		notAfter = metadata.ResolveTime
 	}
 
-	doc, err := didDocumentMananager.latestForResolving(id, notAfter)
+	var doc *orm.DidDocument
+	var err error
+	if notAfter == nil {
+		doc, err = r.Cache.get(id.String(), func() (*orm.DidDocument, error) {
+			return didDocumentMananager.latestForResolving(id, nil)
+		})
+	} else {
+		doc, err = didDocumentMananager.latestForResolving(id, notAfter)
+	}
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil, resolver.ErrNotFound
