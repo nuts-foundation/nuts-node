@@ -51,7 +51,6 @@ var errVerificationMethodNotOfIssuer = newVerificationError("verification method
 // It implements the generic methods for verifying verifiable credentials and verifiable presentations.
 // It does not know anything about the semantics of a credential. It should support a wide range of types.
 type verifier struct {
-	didResolver   resolver.DIDResolver
 	keyResolver   resolver.KeyResolver
 	jsonldManager jsonld.JSONLD
 	store         Store
@@ -90,8 +89,8 @@ func (e VerificationError) Error() string {
 }
 
 // NewVerifier creates a new instance of the verifier. It needs a key resolver for validating signatures.
-func NewVerifier(store Store, didResolver resolver.DIDResolver, keyResolver resolver.KeyResolver, jsonldManager jsonld.JSONLD, trustConfig *trust.Config, credentialStatus *revocation.StatusList2021, pkiValidator pki.Validator) Verifier {
-	v := &verifier{store: store, didResolver: didResolver, keyResolver: keyResolver, jsonldManager: jsonldManager, trustConfig: trustConfig,
+func NewVerifier(store Store, keyResolver resolver.KeyResolver, jsonldManager jsonld.JSONLD, trustConfig *trust.Config, credentialStatus *revocation.StatusList2021, pkiValidator pki.Validator) Verifier {
+	v := &verifier{store: store, keyResolver: keyResolver, jsonldManager: jsonldManager, trustConfig: trustConfig,
 		signatureVerifier: signatureVerifier{
 			keyResolver:   keyResolver,
 			jsonldManager: jsonldManager,
@@ -153,24 +152,11 @@ func (v verifier) Verify(credentialToVerify vc.VerifiableCredential, allowUntrus
 
 	// Check signature
 	if checkSignature {
-		issuerDID, err := did.ParseDID(credentialToVerify.Issuer.String())
-		if err != nil {
+		if _, err := did.ParseDID(credentialToVerify.Issuer.String()); err != nil {
 			return fmt.Errorf("could not parse issuer DID: %w", err)
 		}
-		metadata := resolver.ResolveMetadata{ResolveTime: validAt, AllowDeactivated: false}
-		rawJwt := credentialToVerify.Raw()
-		if rawJwt != "" {
-			headers, err := ExtractProtectedHeaders(rawJwt)
-			if err != nil {
-				return err
-			}
-			metadata.JwtProtectedHeaders = headers
-
-		}
-		_, _, err = v.didResolver.Resolve(*issuerDID, &metadata)
-		if err != nil {
-			return fmt.Errorf("could not validate issuer: %w", err)
-		}
+		// VerifySignature requires the signing key to be in the issuer's DID document.
+		// Resolving that key fails if the issuer's DID document can't be found or is deactivated, so that isn't checked separately.
 		return v.VerifySignature(credentialToVerify, validAt)
 	}
 

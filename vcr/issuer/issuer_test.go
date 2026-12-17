@@ -1160,11 +1160,9 @@ func TestIssuer_StatusList(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		vStoreMock := verifier.NewMockStore(ctrl)
 		vStoreMock.EXPECT().GetRevocations(gomock.Any()).Return(nil, verifier.ErrNotFound)
-		vDIDResolverMock := resolver.NewMockDIDResolver(ctrl)
-		vDIDResolverMock.EXPECT().Resolve(gomock.Any(), gomock.Any())
 		vKeyResolverMock := resolver.NewMockKeyResolver(ctrl)
 		vKeyResolverMock.EXPECT().ResolveKeyByID(gomock.Any(), gomock.Any(), gomock.Any()).Return(signingKey, nil)
-		verif := verifier.NewVerifier(vStoreMock, vDIDResolverMock, vKeyResolverMock, jsonldManager, nil, &revocation.StatusList2021{}, nil)
+		verif := verifier.NewVerifier(vStoreMock, vKeyResolverMock, jsonldManager, nil, &revocation.StatusList2021{}, nil)
 		assert.NoError(t, verif.Verify(*result, true, true, nil))
 	})
 	t.Run("error - unknown status list credential", func(t *testing.T) {

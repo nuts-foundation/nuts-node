@@ -103,7 +103,6 @@ func TestVerifier_Verify(t *testing.T) {
 			ctx := newMockContext(t)
 			ctx.store.EXPECT().GetRevocations(*vc.ID).Return(nil, ErrNotFound)
 			proofs, _ := vc.Proofs()
-			ctx.didResolver.EXPECT().Resolve(did.MustParseDID(vc.Issuer.String()), gomock.Any()).Return(nil, nil, nil)
 			ctx.keyResolver.EXPECT().ResolveKeyByID(proofs[0].VerificationMethod.String(), gomock.Any(), resolver.NutsSigningKeyType).Return(nil, resolver.ErrKeyNotFound)
 
 			validationErr := ctx.verifier.Verify(vc, true, true, nil)
@@ -114,11 +113,15 @@ func TestVerifier_Verify(t *testing.T) {
 		t.Run("fails when controller or issuer is deactivated", func(t *testing.T) {
 			ctx := newMockContext(t)
 			ctx.store.EXPECT().GetRevocations(*vc.ID).Return(nil, ErrNotFound)
-			ctx.didResolver.EXPECT().Resolve(did.MustParseDID(vc.Issuer.String()), gomock.Any()).Return(nil, nil, resolver.ErrDeactivated)
+			didResolver := resolver.NewMockDIDResolver(ctx.ctrl)
+			// must be resolved exactly once, without allowing deactivated documents
+			didResolver.EXPECT().Resolve(did.MustParseDID(vc.Issuer.String()), &resolver.ResolveMetadata{}).Return(nil, nil, resolver.ErrDeactivated)
+			ctx.verifier.keyResolver = resolver.DIDKeyResolver{Resolver: didResolver}
+			ctx.verifier.signatureVerifier.keyResolver = ctx.verifier.keyResolver
 
 			validationErr := ctx.verifier.Verify(vc, true, true, nil)
 
-			assert.EqualError(t, validationErr, "could not validate issuer: the DID document has been deactivated")
+			assert.EqualError(t, validationErr, "unable to resolve valid signing key: the DID document has been deactivated")
 		})
 	})
 
@@ -335,12 +338,30 @@ func TestVerifier_Verify(t *testing.T) {
 		rootCert := certs[len(certs)-1]
 		assert.NoError(t, err)
 
+		t.Run("issuer is deactivated", func(t *testing.T) {
+			cred, err := buildX509Credential(chain, signingCert, rootCert, signingKey, ura)
+			require.NoError(t, err)
+			ctx := newMockContext(t)
+			ctx.store.EXPECT().GetRevocations(*cred.ID).Return(nil, ErrNotFound)
+			didResolver := resolver.NewMockDIDResolver(ctx.ctrl)
+			didResolver.EXPECT().Resolve(did.MustParseDID(cred.Issuer.String()), gomock.Any()).DoAndReturn(func(_ did.DID, metadata *resolver.ResolveMetadata) (*did.Document, *resolver.DocumentMetadata, error) {
+				assert.False(t, metadata.AllowDeactivated)
+				assert.NotEmpty(t, metadata.JwtProtectedHeaders)
+				return nil, nil, resolver.ErrDeactivated
+			})
+			ctx.verifier.signatureVerifier.keyResolver = resolver.DIDKeyResolver{Resolver: didResolver}
+			validAt := time.Now()
+
+			err = ctx.verifier.Verify(*cred, true, true, &validAt)
+
+			assert.ErrorContains(t, err, "the DID document has been deactivated")
+		})
+
 		t.Run("ok", func(t *testing.T) {
 			cred, err := buildX509Credential(chain, signingCert, rootCert, signingKey, ura)
 			assert.NoError(t, err)
 			ctx := newMockContext(t)
 			ctx.store.EXPECT().GetRevocations(*cred.ID).Return(nil, ErrNotFound)
-			ctx.didResolver.EXPECT().Resolve(did.MustParseDID(cred.Issuer.String()), gomock.Any()).Return(nil, nil, nil)
 			ctx.keyResolver.EXPECT().ResolveKeyByID(cred.Issuer.String()+"#0", gomock.Any(), resolver.NutsSigningKeyType).Return(signingKey, nil)
 			for _, vcType := range cred.Type {
 				_ = ctx.trustConfig.AddTrust(vcType, cred.Issuer)
@@ -386,7 +407,7 @@ func TestVerifier_Verify(t *testing.T) {
 				return nil, expectedError
 			}
 			err = ctx.verifier.Verify(*cred, false, true, &validAt)
-			assert.ErrorIs(t, err, expectedError)
+			assert.ErrorContains(t, err, expectedError.Error())
 		})
 	})
 }
@@ -859,7 +880,6 @@ func TestVerificationError_Is(t *testing.T) {
 
 type mockContext struct {
 	ctrl        *gomock.Controller
-	didResolver *resolver.MockDIDResolver
 	keyResolver *resolver.MockKeyResolver
 	store       *MockStore
 	trustConfig *trust.Config
@@ -869,19 +889,17 @@ type mockContext struct {
 func newMockContext(t *testing.T) mockContext {
 	t.Helper()
 	ctrl := gomock.NewController(t)
-	didResolver := resolver.NewMockDIDResolver(ctrl)
 	keyResolver := resolver.NewMockKeyResolver(ctrl)
 	jsonldManager := jsonld.NewTestJSONLDManager(t)
 	verifierStore := NewMockStore(ctrl)
 	trustConfig := trust.NewConfig(path.Join(io.TestDirectory(t), "trust.yaml"))
 	db := orm.NewTestDatabase(t)
 
-	verifier := NewVerifier(verifierStore, didResolver, keyResolver, jsonldManager, trustConfig, revocation.NewStatusList2021(db, nil, ""), nil).(*verifier)
+	verifier := NewVerifier(verifierStore, keyResolver, jsonldManager, trustConfig, revocation.NewStatusList2021(db, nil, ""), nil).(*verifier)
 
 	return mockContext{
 		ctrl:        ctrl,
 		verifier:    verifier,
-		didResolver: didResolver,
 		keyResolver: keyResolver,
 		store:       verifierStore,
 		trustConfig: trustConfig,
