@@ -24,7 +24,7 @@ Configure the connection string in ``storage.sql.connection``. See :ref:`storage
     # SQLite — supported but discouraged; acceptable for a small, single-node did:nuts-only upgrade
     storage:
       sql:
-        connection: sqlite:file:/opt/nuts/data/sqlite.db?_pragma=foreign_keys(1)&journal_mode(WAL)
+        connection: sqlite:file:/opt/nuts/data/sqlite.db?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)
 
 2. Update the host and container references
 ===========================================

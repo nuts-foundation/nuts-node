@@ -134,6 +134,18 @@ func Test_engine_sqlDatabase(t *testing.T) {
 		err := e.(*engine).initSQLDatabase(true)
 		assert.ErrorContains(t, err, "no database configured: storage.sql.connection must be set in strictmode")
 	})
+	t.Run("default sqlite database uses write-ahead log and foreign keys", func(t *testing.T) {
+		e := New().(*engine)
+		require.NoError(t, e.Configure(core.ServerConfig{Datadir: io.TestDirectory(t)}))
+		require.NoError(t, e.Start())
+		t.Cleanup(func() { _ = e.Shutdown() })
+		var journalMode string
+		require.NoError(t, e.sqlDB.Raw("PRAGMA journal_mode").Scan(&journalMode).Error)
+		assert.Equal(t, "wal", journalMode)
+		var foreignKeys int
+		require.NoError(t, e.sqlDB.Raw("PRAGMA foreign_keys").Scan(&foreignKeys).Error)
+		assert.Equal(t, 1, foreignKeys)
+	})
 	t.Run("sqlite is restricted to 1 connection", func(t *testing.T) {
 		e := New()
 		require.NoError(t, e.Configure(core.ServerConfig{Datadir: t.TempDir()}))

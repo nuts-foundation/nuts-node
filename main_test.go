@@ -152,7 +152,7 @@ func startServer(testDirectory string, exitCallback func(), serverConfig core.Se
 			Storage storage.Config `koanf:"storage"`
 		}
 		storageConfig := modCfg{Storage: storage.DefaultConfig()}
-		storageConfig.Storage.SQL.ConnectionString = fmt.Sprintf("sqlite:file:%s/sqlite.db?_pragma=foreign_keys(1)&journal_mode(WAL)", testDirectory)
+		storageConfig.Storage.SQL.ConnectionString = fmt.Sprintf("sqlite:file:%s/sqlite.db?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)", testDirectory)
 		err = koanfInstance.Load(structs.ProviderWithDelim(storageConfig, "koanf", "."), nil)
 		if err != nil {
 			panic(err)

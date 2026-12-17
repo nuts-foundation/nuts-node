@@ -451,7 +451,7 @@ func (e *engine) initSQLDatabase(strictmode bool) error {
 }
 
 func sqliteConnectionString(datadir string) string {
-	return "sqlite:file:" + path.Join(datadir, "sqlite.db?_pragma=foreign_keys(1)&journal_mode(WAL)")
+	return "sqlite:file:" + path.Join(datadir, "sqlite.db?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)")
 }
 
 type provider struct {
