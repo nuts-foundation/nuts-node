@@ -378,7 +378,7 @@ func TestEngine_LoggingMiddleware(t *testing.T) {
 		require.NoError(t, err)
 		defer engine.Shutdown()
 
-		assertServerStarted(t, engine.config.Internal.Address)
+		assertServerStarted(t, engine.config.Public.Address)
 
 		t.Run("logs bodies", func(t *testing.T) {
 			output.Reset()
@@ -412,7 +412,7 @@ func TestEngine_LoggingMiddleware(t *testing.T) {
 		require.NoError(t, err)
 		defer engine.Shutdown()
 
-		assertServerStarted(t, engine.config.Internal.Address)
+		assertServerStarted(t, engine.config.Public.Address)
 
 		output.Reset()
 		response, err := http.Post("http://"+engine.config.Public.Address, "application/json", bytes.NewReader([]byte(`{"assertion": "very-secret-request"}`)))
