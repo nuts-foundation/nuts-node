@@ -146,6 +146,19 @@ func Test_engine_sqlDatabase(t *testing.T) {
 		require.NoError(t, e.sqlDB.Raw("PRAGMA foreign_keys").Scan(&foreignKeys).Error)
 		assert.Equal(t, 1, foreignKeys)
 	})
+	t.Run("unused connections are kept open", func(t *testing.T) {
+		e := New().(*engine)
+		require.NoError(t, e.Configure(core.ServerConfig{Datadir: io.TestDirectory(t)}))
+		require.NoError(t, e.Start())
+		t.Cleanup(func() { _ = e.Shutdown() })
+		db, err := e.sqlDB.DB()
+		require.NoError(t, err)
+		for i := 0; i < 5; i++ {
+			require.NoError(t, db.Ping())
+		}
+		assert.Equal(t, 1, db.Stats().Idle)
+		assert.Zero(t, db.Stats().MaxIdleClosed)
+	})
 	t.Run("sqlite is restricted to 1 connection", func(t *testing.T) {
 		e := New()
 		require.NoError(t, e.Configure(core.ServerConfig{Datadir: t.TempDir()}))

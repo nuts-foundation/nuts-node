@@ -352,6 +352,11 @@ func (e *engine) initSQLDatabase(strictmode bool) error {
 		db.SetConnMaxLifetime(maxLifetime)
 	}
 
+	// The default of database/sql is to keep 2 idle connections. With more concurrent queries than that,
+	// connections are continuously closed and opened again.
+	db.SetMaxIdleConns(sqlMaxIdleConnections)
+	db.SetConnMaxIdleTime(sqlConnectionMaxIdleTime)
+
 	var dialect goose.Dialect
 	gormConfig := &gorm.Config{
 		TranslateError: true,
@@ -377,6 +382,8 @@ func (e *engine) initSQLDatabase(strictmode bool) error {
 		// With 1 connection, all actions will be performed sequentially. This impacts performance, but SQLite should not be used in production.
 		// See https://github.com/nuts-foundation/nuts-node/pull/2589#discussion_r1399130608
 		db.SetMaxOpenConns(1)
+		// opening a SQLite database is relatively expensive and there's no server to relieve, so keep it open.
+		db.SetConnMaxIdleTime(0)
 		e.sqlDB, err = gorm.Open(sqlite.Dialector{
 			Conn: db,
 		}, gormConfig)
@@ -449,6 +456,13 @@ func (e *engine) initSQLDatabase(strictmode bool) error {
 
 	return nil
 }
+
+// sqlMaxIdleConnections is the maximum number of unused connections to the SQL database that are kept open for reuse.
+// It does not limit the number of connections that can be in use.
+const sqlMaxIdleConnections = 20
+
+// sqlConnectionMaxIdleTime is the time after which unused connections to the SQL database are closed.
+const sqlConnectionMaxIdleTime = 5 * time.Minute
 
 func sqliteConnectionString(datadir string) string {
 	return "sqlite:file:" + path.Join(datadir, "sqlite.db?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)")
