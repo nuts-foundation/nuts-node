@@ -68,4 +68,17 @@ func TestNewSignerAndVerifier(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, signer)
 	assert.NotNil(t, verifier)
+	assert.False(t, verifier.strictMode)
+
+	t.Run("production mode enables strict mode on the verifier", func(t *testing.T) {
+		_, verifier, err := NewSignerAndVerifier(Config{
+			IrmaConfigPath:        "../../../development/irma",
+			IrmaSchemeManager:     "empty",
+			AutoUpdateIrmaSchemas: false,
+			Production:            true,
+			PublicURL:             "https://example.com",
+		})
+		require.NoError(t, err)
+		assert.True(t, verifier.strictMode)
+	})
 }
