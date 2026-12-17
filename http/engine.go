@@ -113,7 +113,16 @@ func (h *Engine) Configure(serverConfig core.ServerConfig) error {
 	h.applyRateLimiterMiddleware(h.server, serverConfig)
 	h.applyLoggerMiddleware(h.server, []string{MetricsPath, StatusPath, HealthPath}, h.config.Log)
 	h.server.Use(middleware.BodyLimit(requestBodySizeLimit))
+	h.server.Use(keyCacheMiddleware)
 	return h.applyAuthMiddleware(h.server, InternalPath, h.config.Internal.Auth)
+}
+
+// keyCacheMiddleware makes sure a private key is loaded from the key store only once per request.
+func keyCacheMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		c.SetRequest(c.Request().WithContext(cryptoEngine.ContextWithKeyCache(c.Request().Context())))
+		return next(c)
+	}
 }
 
 func (h *Engine) configureClient(serverConfig core.ServerConfig) error {

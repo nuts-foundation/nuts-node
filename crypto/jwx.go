@@ -438,6 +438,10 @@ func headersAsMap(headers interface {
 }
 
 func (client *Crypto) getPrivateKey(ctx context.Context, kid string) (crypto.Signer, string, error) {
+	cache := keyCacheFromContext(ctx)
+	if key := cache.get(kid); key != nil {
+		return key, kid, nil
+	}
 	keyRef, err := client.findKeyReferenceByKid(ctx, kid)
 	if err != nil {
 		return nil, "", err
@@ -449,6 +453,7 @@ func (client *Crypto) getPrivateKey(ctx context.Context, kid string) (crypto.Sig
 		}
 		return nil, "", err
 	}
+	cache.put(kid, privateKey)
 	return privateKey, kid, nil
 }
 

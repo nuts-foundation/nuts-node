@@ -275,6 +275,7 @@ func (client *Crypto) supportedKeyUsage() orm.DIDKeyFlags {
 
 // Delete removes the private key with the given KID from the KeyStore.
 func (client *Crypto) Delete(ctx context.Context, kid string) error {
+	keyCacheFromContext(ctx).remove(kid)
 	return client.continueTransaction(ctx, func(tx *gorm.DB) error {
 		// find the key_reference
 		keyRef, err := client.findKeyReferenceByKid(ctx, kid)
@@ -291,6 +292,7 @@ func (client *Crypto) Delete(ctx context.Context, kid string) error {
 }
 
 func (client *Crypto) Link(ctx context.Context, kid string, keyName string, version string) error {
+	keyCacheFromContext(ctx).remove(kid)
 	ref := &orm.KeyReference{
 		KID:     kid,
 		KeyName: keyName,
