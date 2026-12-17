@@ -39,7 +39,7 @@ func (r Resolver) Resolve(id did.DID, metadata *resolver.ResolveMetadata) (*did.
 		notAfter = metadata.ResolveTime
 	}
 
-	doc, err := didDocumentMananager.Latest(id, notAfter)
+	doc, err := didDocumentMananager.latestForResolving(id, notAfter)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil, resolver.ErrNotFound

@@ -79,12 +79,30 @@ func (s *SqlDIDDocumentManager) CreateOrUpdate(did orm.DID, verificationMethods 
 }
 
 func (s *SqlDIDDocumentManager) Latest(did did.DID, resolveTime *time.Time) (*orm.DidDocument, error) {
+	return latest(s.tx.InnerJoins("DID").Preload("Services").Preload("VerificationMethods"), did, resolveTime)
+}
+
+// latestForResolving is like Latest, but only loads what is needed to convert the result to a did.Document.
+// The DID, VerificationMethods and Services associations take extra queries, and are only used when the document has no Raw.
+// Don't use it to update a DID document, since the associations can be missing from the result.
+func (s *SqlDIDDocumentManager) latestForResolving(did did.DID, resolveTime *time.Time) (*orm.DidDocument, error) {
+	doc, err := latest(s.tx, did, resolveTime)
+	if err != nil {
+		return nil, err
+	}
+	if len(doc.Raw) == 0 {
+		return s.Latest(did, resolveTime)
+	}
+	return doc, nil
+}
+
+func latest(query *gorm.DB, did did.DID, resolveTime *time.Time) (*orm.DidDocument, error) {
 	doc := orm.DidDocument{}
 	notAfter := time.Now().Add(time.Hour).Unix()
 	if resolveTime != nil {
 		notAfter = resolveTime.Unix()
 	}
-	err := s.tx.InnerJoins("DID").Preload("Services").Preload("VerificationMethods").Where("did = ? AND updated_at <= ?", did.String(), notAfter).Order("version desc").First(&doc).Error
+	err := query.Where("did = ? AND updated_at <= ?", did.String(), notAfter).Order("version desc").First(&doc).Error
 	if err != nil {
 		return nil, err
 	}

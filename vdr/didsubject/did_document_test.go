@@ -160,3 +160,46 @@ func TestSqlDIDDocumentManager_Latest(t *testing.T) {
 		assert.Nil(t, latest)
 	})
 }
+
+func TestSqlDIDDocumentManager_latestForResolving(t *testing.T) {
+	vm := orm.VerificationMethod{ID: "#1", Data: []byte("{}"), KeyTypes: 31}
+	service := orm.Service{ID: "#1", Data: []byte("{}")}
+	setup := func(t *testing.T) (*SqlDIDDocumentManager, *orm.DidDocument) {
+		docManager := NewDIDDocumentManager(transaction(t, testDB(t)))
+		_, err := docManager.CreateOrUpdate(sqlDidAlice, nil, nil)
+		require.NoError(t, err)
+		doc, err := docManager.CreateOrUpdate(sqlDidAlice, []orm.VerificationMethod{vm}, []orm.Service{service})
+		require.NoError(t, err)
+		return docManager, doc
+	}
+	t.Run("latest version, without associations", func(t *testing.T) {
+		docManager, doc := setup(t)
+
+		latest, err := docManager.latestForResolving(alice, nil)
+
+		require.NoError(t, err)
+		assert.Equal(t, doc.ID, latest.ID)
+		assert.Equal(t, 1, latest.Version)
+		assert.Equal(t, doc.Raw, latest.Raw)
+		assert.Empty(t, latest.VerificationMethods)
+	})
+	t.Run("loads associations if there's no raw document", func(t *testing.T) {
+		docManager, doc := setup(t)
+		require.NoError(t, docManager.tx.Model(&orm.DidDocument{}).Where("id = ?", doc.ID).Update("raw", "").Error)
+
+		latest, err := docManager.latestForResolving(alice, nil)
+
+		require.NoError(t, err)
+		assert.Equal(t, doc.ID, latest.ID)
+		assert.Equal(t, alice.String(), latest.DID.ID)
+		assert.Len(t, latest.VerificationMethods, 1)
+		assert.Len(t, latest.Services, 1)
+	})
+	t.Run("not found", func(t *testing.T) {
+		docManager, _ := setup(t)
+
+		_, err := docManager.latestForResolving(bob, nil)
+
+		assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	})
+}
