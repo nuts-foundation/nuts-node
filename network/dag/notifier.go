@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nuts-foundation/nuts-node/v5/jsonld"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -266,7 +267,7 @@ func (p *notifier) Run() error {
 	// do outside of main loop to prevent long running read
 	for _, event := range readyToRetry {
 		if err := p.notifyNow(event); err != nil {
-			if event.Retries < maxRetries {
+			if event.Retries < maxRetries && !errors.As(err, new(EventFatal)) {
 				failedAtStartup = append(failedAtStartup, event)
 			}
 		}
@@ -433,7 +434,7 @@ func (p *notifier) notifyNow(event Event) error {
 		}
 	}
 
-	finished, err := p.receiver(*dbEvent)
+	finished, err := p.callReceiver(*dbEvent)
 	if err != nil {
 		if errors.As(err, new(EventFatal)) {
 			// mark as failed event
@@ -461,6 +462,22 @@ func (p *notifier) notifyNow(event Event) error {
 
 	// has to return an error since `retry.Do` needs to retry until it's marked as finished
 	return err
+}
+
+// callReceiver calls the receiver. If the receiver panics, the panic is logged and returned as EventFatal,
+// so the event is marked as failed and not retried.
+func (p *notifier) callReceiver(event Event) (finished bool, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Logger().
+				WithField(core.LogFieldTransactionRef, event.Hash.String()).
+				WithField(core.LogFieldEventSubscriber, p.name).
+				Errorf("Event receiver panicked: %v\n%s", r, debug.Stack())
+			finished = false
+			err = EventFatal{Err: fmt.Errorf("receiver panicked: %v", r)}
+		}
+	}()
+	return p.receiver(event)
 }
 
 func (p *notifier) writeEvent(writer stoabs.Writer, event Event) error {

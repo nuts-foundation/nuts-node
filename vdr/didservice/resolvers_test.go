@@ -690,3 +690,34 @@ func TestIsFunctionalResolveError(t *testing.T) {
 	assert.False(t, IsFunctionalResolveError(errors.New("some error")))
 	assert.False(t, IsFunctionalResolveError(types.ErrDuplicateService))
 }
+
+func TestKeyResolver_JsonWebKey2020WithoutPublicKeyJwk(t *testing.T) {
+	keyID := did.MustParseDIDURL(mockKID)
+	method := &did.VerificationMethod{ID: keyID, Type: ssi.JsonWebKey2020, Controller: testDID}
+	doc := &did.Document{ID: testDID}
+	doc.AddAssertionMethod(method)
+	doc.AddKeyAgreement(method)
+	ctrl := gomock.NewController(t)
+	store := didstore.NewMockStore(ctrl)
+	store.EXPECT().Resolve(testDID, gomock.Any()).Return(doc, nil, nil).AnyTimes()
+	keyResolver := KeyResolver{Store: store}
+
+	t.Run("ResolveSigningKey", func(t *testing.T) {
+		key, err := keyResolver.ResolveSigningKey(mockKID, nil)
+
+		assert.EqualError(t, err, "verification method is missing publicKeyJwk")
+		assert.Nil(t, key)
+	})
+	t.Run("ResolveKeyAgreementKey", func(t *testing.T) {
+		key, err := keyResolver.ResolveKeyAgreementKey(testDID)
+
+		assert.EqualError(t, err, "verification method is missing publicKeyJwk")
+		assert.Nil(t, key)
+	})
+	t.Run("ResolvePublicKey", func(t *testing.T) {
+		key, err := keyResolver.ResolvePublicKey(mockKID, []hash.SHA256Hash{hash.EmptyHash()})
+
+		assert.EqualError(t, err, "verification method is missing publicKeyJwk")
+		assert.Nil(t, key)
+	})
+}

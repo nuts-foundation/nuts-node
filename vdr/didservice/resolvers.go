@@ -170,7 +170,7 @@ func (r KeyResolver) ResolveRelationKey(keyID string, validAt *time.Time, relati
 
 	for _, rel := range relationships {
 		if rel.ID.String() == keyID {
-			return rel.PublicKey()
+			return publicKey(rel.VerificationMethod)
 		}
 	}
 	return "", types.ErrKeyNotFound
@@ -222,7 +222,7 @@ func (r KeyResolver) ResolveKeyAgreementKey(id did.DID) (crypto.PublicKey, error
 	if len(doc.KeyAgreement) == 0 {
 		return nil, types.ErrKeyNotFound
 	}
-	return doc.KeyAgreement[0].PublicKey()
+	return publicKey(doc.KeyAgreement[0].VerificationMethod)
 }
 
 // ExtractFirstRelationKeyIDByType returns the first relation key ID from the given DID document matching the relationType.
@@ -274,7 +274,19 @@ func (r KeyResolver) resolvePublicKey(kid string, metadata types.ResolveMetadata
 		return nil, types.ErrKeyNotFound
 	}
 
-	return vm.PublicKey()
+	return publicKey(vm)
+}
+
+// publicKey returns the public key of the given verification method.
+// It guards against verification methods that go-did can't handle without panicking.
+func publicKey(method *did.VerificationMethod) (crypto.PublicKey, error) {
+	if method == nil {
+		return nil, types.ErrKeyNotFound
+	}
+	if method.Type == ssi.JsonWebKey2020 && method.PublicKeyJwk == nil {
+		return nil, errors.New("verification method is missing publicKeyJwk")
+	}
+	return method.PublicKey()
 }
 
 // ServiceResolver is a wrapper around a DID store that allows resolving services, following references.
