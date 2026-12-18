@@ -71,6 +71,11 @@ jobs:
                 summary: ($o.summary // ""),
                 fixed: (map(if .fixed_version then "\(.trace[0].module) \(.fixed_version)" else empty end) | unique | join(", "))
               })' govulncheck.json > reachable.json
+          # Known vulnerabilities in Go or a dependency of which our code does not call the affected part.
+          # These are only mentioned in the message: they don't fail the job or cause a message.
+          jq -s '
+            map(.finding? // empty) | group_by(.osv)
+            | map(select(all(.[]; .trace[0].function == null)) | {id: .[0].osv})' govulncheck.json > not-called.json
 
           # The Go vulnerability database has no severities, so take them from the GitHub Advisory Database.
           # It usually rates a new vulnerability a few days after publication; until then, or when the lookup fails, it is "unrated".
@@ -120,7 +125,7 @@ jobs:
           }
 
           # Post when something changed, and otherwise once a week. Also without findings, to show that the scan still runs.
-          jq --slurpfile previous previous.json --arg branch "$BRANCH" --arg url "$RUN_URL" --argjson now "$(date +%s)" --argjson compared "$compared" '
+          jq --slurpfile previous previous.json --slurpfile not_called not-called.json --arg branch "$BRANCH" --arg url "$RUN_URL" --argjson now "$(date +%s)" --argjson compared "$compared" '
             # Slack reads &, < and > as control characters
             def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
             def link: "<https://pkg.go.dev/vuln/\(.id)|\(.id)>";
@@ -148,7 +153,7 @@ jobs:
               elif $is_changed then
                 [($new | select(length > 0) | "\(length) new"), ($changed | select(length > 0) | "\(length) updated"),
                  ($gone | select(length > 0) | "\(length) resolved"), "\($current | length) open"] | join(", ")
-              elif ($current | length) == 0 then "no reachable vulnerabilities"
+              elif ($current | length) == 0 then "no known vulnerabilities in the code we use"
               else "no changes, \($current | length) open" end) as $counts
             | "govulncheck on \($branch): \($counts)" as $title
             | (if $compared | not then
@@ -158,6 +163,8 @@ jobs:
                 + ($gone | section("Resolved"; "• \(link) \(.summary[:120] | esc)"))
                 + ($same | section("Still open"; "• \(link) [\(.severity)]"))
               else ($current | section("Still open"; line)) end) as $sections
+            | ($not_called[0] | if length == 0 then "No other known vulnerabilities in Go or our dependencies."
+                else "Known, but our code does not call the affected part: \(.[:10] | map(link) | join(", "))\(if length > 10 then " and \(length - 10) more" else "" end)" end) as $others
             | {
                 notify: $notify,
                 title: $title,
@@ -166,7 +173,7 @@ jobs:
                   text: $title,
                   blocks: (
                     [{type: "section", text: {type: "mrkdwn", text: "*\($title)*"}}]
-                    + ($sections | map({type: "section", text: {type: "mrkdwn", text: .}}))
+                    + (($sections + [$others]) | map({type: "section", text: {type: "mrkdwn", text: .}}))
                     + [{type: "actions", elements: [{type: "button", text: {type: "plain_text", text: ":github: View workflow"}, url: $url}]}]
                   )
                 }
@@ -231,12 +238,12 @@ jobs:
           count="$(jq length "$list")"
           if [ "$count" -gt 0 ]; then
             {
-              echo "### Reachable vulnerabilities"
+              echo "### Known vulnerabilities in the code we use"
               echo
               jq -r '.[] | "- [\(.id)](https://pkg.go.dev/vuln/\(.id)) [\(.severity // "unrated")] \(.summary) (\(if .fixed == "" then "no fix available" else "fixed in \(.fixed)" end))"' "$list"
             } | tee -a "$GITHUB_STEP_SUMMARY"
             # call traces, to see how our code reaches the vulnerabilities
             govulncheck -mode=convert < govulncheck.json || true
-            echo "::error::${count} reachable vulnerabilities found"
+            echo "::error::${count} known vulnerabilities found in the code we use"
             exit 1
           fi
