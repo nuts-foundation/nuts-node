@@ -78,6 +78,9 @@ func (v verificationMethodValidator) verifyThumbprint(method *did.VerificationMe
 	if err != nil {
 		return fmt.Errorf("unable to get JWK: %w", err)
 	}
+	if keyAsJWK == nil {
+		return errors.New("missing publicKeyJwk")
+	}
 	_ = jwk.AssignKeyID(keyAsJWK)
 	if keyID, _ := keyAsJWK.KeyID(); keyID != method.ID.Fragment {
 		return errors.New("key thumbprint does not match ID")

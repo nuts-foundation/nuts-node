@@ -366,8 +366,8 @@ github.com/nightlyone/lockfile v1.0.0 h1:RHep2cFKK4PonZJDdEl4GmkabuhbsRMgk/k3uAm
 github.com/nightlyone/lockfile v1.0.0/go.mod h1:rywoIealpdNse2r832aiD9jRk8ErCatROs6LzC841CI=
 github.com/nuts-foundation/crypto-ecies v0.0.0-20211207143025-5b84f9efce2b h1:80icUxWHwE1MrIOOEK5rxrtyKOgZeq5Iu1IjAEkggTY=
 github.com/nuts-foundation/crypto-ecies v0.0.0-20211207143025-5b84f9efce2b/go.mod h1:6YUioYirD6/8IahZkoS4Ypc8xbeJW76Xdk1QKcziNTM=
-github.com/nuts-foundation/go-did v0.22.3 h1:olZowR2LmtKfRxQDRMp9IrEdHMy3hnEXml1jElo4R6Y=
-github.com/nuts-foundation/go-did v0.22.3/go.mod h1:wSSN2VdnQhe5/daHws4P4ikby0vLtksNoR3M06HewCQ=
+github.com/nuts-foundation/go-did v0.23.0 h1:rTIk+J7uGzpks607KCSDfjVOLcVAu20p0n+4349eoUY=
+github.com/nuts-foundation/go-did v0.23.0/go.mod h1:67V11rOXKPIctQ0qQd8/iSE8RXbSxU2NzqCeE8+Di3w=
 github.com/nuts-foundation/go-leia/v4 v4.3.0 h1:R0qGISIeg2q/PCQTC9cuoBtA6cFu4WBV2DbmSOWKZyM=
 github.com/nuts-foundation/go-leia/v4 v4.3.0/go.mod h1:Gw6bXqJLOAmHSiXJJYbVoj+Mowp/PoBRywO0ZPsVzA0=
 github.com/nuts-foundation/go-stoabs v1.11.4 h1:6MdSPlAGdGldOWx7D3dVbeUMGpeKtlyS+DkIIZPqKx0=

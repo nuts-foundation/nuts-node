@@ -37,6 +37,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -572,6 +573,11 @@ func (m *Module) update() {
 	defer ticker.Stop()
 	ctx := audit.Context(m.ctx, "app", ModuleName, "RefreshDiscoveryClient")
 	do := func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Logger().Errorf("Panic while refreshing Discovery Service client: %v\n%s", r, debug.Stack())
+			}
+		}()
 		// Refresh registrations first, to make sure we have (our own) latest presentations when we load them from the Discovery Service
 		err := m.registrationManager.refresh(ctx, time.Now())
 		if err != nil {
