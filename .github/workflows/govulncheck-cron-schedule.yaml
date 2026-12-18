@@ -119,7 +119,7 @@ jobs:
             compared=false
           }
 
-          # Post when something changed, and otherwise a reminder once a week while there are open findings.
+          # Post when something changed, and otherwise once a week. Also without findings, to show that the scan still runs.
           jq --slurpfile previous previous.json --arg branch "$BRANCH" --arg url "$RUN_URL" --argjson now "$(date +%s)" --argjson compared "$compared" '
             # Slack reads &, < and > as control characters
             def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
@@ -143,11 +143,12 @@ jobs:
             | ($prev.findings | map(select(.id as $id | $current | all(.id != $id)))) as $gone
             | (($new + $changed + $gone) | length > 0) as $is_changed
             # a bit less than 7 days, since scheduled runs do not start at an exact time
-            | ($is_changed or (($current | length) > 0 and $now - $prev.posted_at > 6.5 * 86400)) as $notify
+            | ($is_changed or $now - $prev.posted_at > 6.5 * 86400) as $notify
             | (if $compared | not then "\($current | length) open"
               elif $is_changed then
                 [($new | select(length > 0) | "\(length) new"), ($changed | select(length > 0) | "\(length) updated"),
                  ($gone | select(length > 0) | "\(length) resolved"), "\($current | length) open"] | join(", ")
+              elif ($current | length) == 0 then "no reachable vulnerabilities"
               else "no changes, \($current | length) open" end) as $counts
             | "govulncheck on \($branch): \($counts)" as $title
             | (if $compared | not then
