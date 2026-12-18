@@ -367,6 +367,31 @@ func TestAmbassador_callback(t *testing.T) {
 		assert.True(t, errors.Is(err, did.ErrInvalidContext))
 		assert.True(t, errors.Is(err, did.ErrDIDDocumentInvalid))
 	})
+
+	// Malformed DID documents received from the network used to cause a nil pointer dereference while
+	// processing the transaction. They must return an error instead.
+	t.Run("nok - verification method without publicKeyJwk", func(t *testing.T) {
+		tx := newTX()
+		ctx := newMockContext(t)
+		payload := []byte(`{"@context":["https://www.w3.org/ns/did/v1"],"id":"did:nuts:abc",` +
+			`"verificationMethod":[{"id":"did:nuts:abc#key","type":"JsonWebKey2020","controller":"did:nuts:abc"}],` +
+			`"assertionMethod":["did:nuts:abc#key"]}`)
+
+		var err error
+		assert.NotPanics(t, func() { err = ctx.ambassador.callback(tx, payload) })
+		assert.ErrorContains(t, err, "verificationMethod has no publicKeyJwk")
+	})
+
+	t.Run("nok - empty relationship reference", func(t *testing.T) {
+		tx := newTX()
+		ctx := newMockContext(t)
+		// rejected by go-did while parsing (empty key ID)
+		payload := []byte(`{"@context":["https://www.w3.org/ns/did/v1"],"id":"did:nuts:abc","authentication":["#"]}`)
+
+		var err error
+		assert.NotPanics(t, func() { err = ctx.ambassador.callback(tx, payload) })
+		assert.ErrorContains(t, err, "unable to unmarshal DID document from network payload")
+	})
 }
 
 func TestAmbassador_handleCreateDIDDocument(t *testing.T) {
