@@ -21,7 +21,7 @@ jobs:
     if: |
       github.event.pull_request.head.repo.full_name == github.repository &&
       !github.event.pull_request.draft &&
-      contains(fromJSON('["woutslakhorst","reinkrul","gerardsn","stevenvegt"]'), github.event.pull_request.user.login)
+      contains(fromJSON('["reinkrul","stevenvegt","dirklectisch"]'), github.event.pull_request.user.login)
     steps:
       - name: Send Slack message
         uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
