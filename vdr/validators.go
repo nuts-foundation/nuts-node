@@ -79,6 +79,10 @@ func (v verificationMethodValidator) verifyThumbprint(method *did.VerificationMe
 	if err != nil {
 		return fmt.Errorf("unable to get JWK: %w", err)
 	}
+	if keyAsJWK == nil {
+		// e.g. a JsonWebKey2020 verification method without publicKeyJwk; JWK() returns (nil, nil).
+		return errors.New("verificationMethod has no publicKeyJwk")
+	}
 	_ = jwk.AssignKeyID(keyAsJWK)
 	if keyAsJWK.KeyID() != method.ID.Fragment {
 		return errors.New("key thumbprint does not match ID")

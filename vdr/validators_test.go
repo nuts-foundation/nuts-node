@@ -64,6 +64,13 @@ func Test_verificationMethodValidator(t *testing.T) {
 			didDoc.VerificationMethod = append(didDoc.VerificationMethod, vm)
 			return didDoc
 		}, errors.New("invalid verificationMethod: key thumbprint does not match ID")},
+		{"nok - verificationMethod without publicKeyJwk", func() did.Document {
+			// A JsonWebKey2020 method without publicKeyJwk parses fine but made verifyThumbprint
+			// dereference the nil key returned by JWK(). It must be rejected instead.
+			didDoc, _, _ := newDidDoc()
+			didDoc.VerificationMethod[0].PublicKeyJwk = nil
+			return didDoc
+		}, errors.New("invalid verificationMethod: verificationMethod has no publicKeyJwk")},
 	}
 	tableDrivenValidation(t, table, verificationMethodValidator{})
 }

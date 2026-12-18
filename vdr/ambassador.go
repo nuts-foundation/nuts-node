@@ -450,6 +450,10 @@ func (n ambassador) findKeyByThumbprint(thumbPrint []byte, didDocumentAuthKeys [
 		if err != nil {
 			return nil, fmt.Errorf("unable to generate JWK from verificationMethod: %w", err)
 		}
+		if keyAsJWK == nil {
+			// e.g. a JsonWebKey2020 verification method without publicKeyJwk; JWK() returns (nil, nil).
+			return nil, errors.New("verificationMethod has no publicKeyJwk")
+		}
 		documentThumbprint, err := keyAsJWK.Thumbprint(thumbprintAlg)
 		if err != nil {
 			return nil, fmt.Errorf("unable to generate DID document signing key thumbprint: %w", err)
