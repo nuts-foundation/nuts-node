@@ -88,8 +88,16 @@ func ValidNutsOrganizationCredential(t *testing.T) vc.VerifiableCredential {
 func JWTNutsOrganizationCredential(t *testing.T, subjectID did.DID) vc.VerifiableCredential {
 	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	token := jwt.New()
+	issuerDID := "did:example:issuer"
+	token, err := jwt.NewBuilder().
+		JwtID(issuerDID + "#1").
+		Issuer(issuerDID).
+		Subject(subjectID.String()).
+		NotBefore(time.Now()).
+		Build()
+	require.NoError(t, err)
 	require.NoError(t, token.Set("vc", map[string]interface{}{
+		"@context": []string{"https://www.w3.org/2018/credentials/v1", "https://nuts.nl/credentials/v1"},
 		"credentialSubject": map[string]interface{}{
 			"id": subjectID,
 			"organization": map[string]interface{}{
@@ -97,7 +105,7 @@ func JWTNutsOrganizationCredential(t *testing.T, subjectID did.DID) vc.Verifiabl
 				"name": "care",
 			},
 		},
-		"type": "NutsOrganizationCredential",
+		"type": []string{"VerifiableCredential", "NutsOrganizationCredential"},
 	}))
 	signedToken, err := jwt.Sign(token, jwt.WithKey(jwa.ES384(), privateKey))
 	require.NoError(t, err)
@@ -158,7 +166,7 @@ func ValidX509Credential(t *testing.T, options ...credentialOption) vc.Verifiabl
 		Issuer(rootDID.String()).
 		NotBefore(time.Now()).
 		Expiration(time.Now().Add(time.Hour)).
-		Subject("did:example:1").
+		Subject(rootDID.String()).
 		Claim("vc", map[string]interface{}{
 			"@context": []string{"https://www.w3.org/2018/credentials/v1"},
 			"type":     []string{vc.VerifiableCredentialType, "X509Credential"},

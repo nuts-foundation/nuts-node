@@ -150,6 +150,10 @@ func (v verifier) Verify(credentialToVerify vc.VerifiableCredential, allowUntrus
 	if !credentialToVerify.ValidAt(validAtNotNil, maxSkew) {
 		return types.ErrCredentialNotValidAtTime
 	}
+	// Check the credential's content (required properties, conflicting JWT claims, embedded proof dates)
+	if err := credentialToVerify.Validate(vc.WithValidAt(validAtNotNil, maxSkew)); err != nil {
+		return err
+	}
 
 	// Check signature
 	if checkSignature {
@@ -285,6 +289,18 @@ func (v verifier) doVerifyVP(vcVerifier Verifier, presentation vc.VerifiablePres
 	// Check optional holder property (required for self-attesting VCs)
 	if subjectDID != nil && presentation.Holder != nil && presentation.Holder.String() != subjectDID.String() {
 		return nil, newVerificationError("presentation holder must equal credential subject")
+	}
+
+	// Check the presentation's content (required properties, conflicting JWT claims, validity at the given time).
+	// The credentials are validated by Verify when verifyVCs is true.
+	validAtNotNil := time.Now()
+	if validAt != nil {
+		validAtNotNil = *validAt
+	}
+	presentationWithoutCredentials := presentation
+	presentationWithoutCredentials.VerifiableCredential = nil
+	if err = presentationWithoutCredentials.Validate(vc.WithValidAt(validAtNotNil, maxSkew)); err != nil {
+		return nil, newVerificationError("%w", err)
 	}
 
 	// check signature

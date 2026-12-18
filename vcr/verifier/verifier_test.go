@@ -21,6 +21,9 @@ package verifier
 import (
 	"context"
 	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -35,6 +38,7 @@ import (
 	"github.com/nuts-foundation/nuts-node/v6/storage/orm"
 	"github.com/nuts-foundation/nuts-node/v6/test/pki"
 
+	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jwt"
 	ssi "github.com/nuts-foundation/go-did"
@@ -133,6 +137,9 @@ func TestVerifier_Verify(t *testing.T) {
 			ID:           &credID,
 			Issuer:       ssi.MustParseURI("did:x509:0:sha256:abc::san:otherName:1.2.3.4#extra"),
 			IssuanceDate: time.Now().Add(-time.Hour),
+			CredentialSubject: []map[string]any{
+				{"id": "did:web:example.com"},
+			},
 		}
 		ctx.store.EXPECT().GetRevocations(credID).Return(nil, ErrNotFound)
 
@@ -312,6 +319,58 @@ func TestVerifier_Verify(t *testing.T) {
 				assert.EqualError(t, validationErr, "credential not valid at given time")
 			})
 
+		})
+	})
+
+	t.Run("credential is validated", func(t *testing.T) {
+		t.Run("JWT claims conflict with the credential", func(t *testing.T) {
+			privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			require.NoError(t, err)
+			token, err := jwt.NewBuilder().
+				JwtID("did:example:issuer#1").
+				Issuer("did:example:issuer").
+				NotBefore(time.Now().Add(-time.Minute)).
+				Subject("did:example:other").
+				Claim("vc", map[string]any{
+					"@context":          []string{"https://www.w3.org/2018/credentials/v1"},
+					"type":              []string{"VerifiableCredential", "ExampleCredential"},
+					"credentialSubject": map[string]any{"id": "did:example:subject"},
+				}).Build()
+			require.NoError(t, err)
+			signed, err := jwt.Sign(token, jwt.WithKey(jwa.ES256(), privateKey))
+			require.NoError(t, err)
+			credential, err := vc.ParseVerifiableCredential(string(signed))
+			require.NoError(t, err)
+			ctx := newMockContext(t)
+			ctx.store.EXPECT().GetRevocations(gomock.Any()).Return(nil, ErrNotFound).AnyTimes()
+
+			err = ctx.verifier.Verify(*credential, true, false, nil)
+
+			assert.ErrorIs(t, err, vc.ErrInvalidCredential)
+			assert.EqualError(t, err, "invalid credential: JWT 'sub' claim (did:example:other) does not match credentialSubject.id (did:example:subject)")
+		})
+		t.Run("proof created after the validation time", func(t *testing.T) {
+			credential := testCredential(t)
+			proofs, err := credential.Proofs()
+			require.NoError(t, err)
+			proofs[0].Created = time.Now().Add(time.Hour)
+			credential.Proof = []any{proofs[0]}
+			ctx := newMockContext(t)
+			ctx.store.EXPECT().GetRevocations(*credential.ID).Return(nil, ErrNotFound)
+
+			err = ctx.verifier.Verify(credential, true, false, nil)
+
+			assert.EqualError(t, err, "invalid credential: proof is created after the given time")
+		})
+		t.Run("issuance date with fractional seconds within allowed clock skew", func(t *testing.T) {
+			credential := testCredential(t)
+			validAt := credential.IssuanceDate.Truncate(time.Second)
+			ctx := newMockContext(t)
+			ctx.store.EXPECT().GetRevocations(*credential.ID).Return(nil, ErrNotFound)
+
+			err := ctx.verifier.Verify(credential, true, false, &validAt)
+
+			assert.NoError(t, err)
 		})
 	})
 
@@ -547,6 +606,23 @@ func TestVerifier_VerifyVP(t *testing.T) {
 				assert.Len(t, vcs, 1)
 			})
 		})
+		t.Run("presentation is validated before verifying the signature", func(t *testing.T) {
+			presentation, key := test.CreateJWTPresentation(t, subjectDID, func(token jwt.Token) {
+				_ = token.Set(jwt.IssuerKey, subjectDID.String())
+				_ = token.Set("vp", vc.VerifiablePresentation{
+					Context: []ssi.URI{vc.VCContextV1URI()},
+					Type:    []ssi.URI{vc.VerifiablePresentationTypeV1URI()},
+					Holder:  to.Ptr(ssi.MustParseURI("did:example:other")),
+				})
+			})
+			ctx := newMockContext(t)
+			ctx.keyResolver.EXPECT().ResolveKeyByID(gomock.Any(), gomock.Any(), resolver.NutsSigningKeyType).Return(key, nil).AnyTimes()
+
+			vcs, err := ctx.verifier.VerifyVP(presentation, false, false, nil)
+
+			assert.EqualError(t, err, "presentation(s) or credential(s) verification failed: invalid presentation: JWT 'iss' claim ("+subjectDID.String()+") does not match holder (did:example:other)")
+			assert.Empty(t, vcs)
+		})
 		t.Run("holder != subject", func(t *testing.T) {
 			presentationWithHolder := *presentation
 			presentationWithHolder.Holder, _ = ssi.ParseURI("other")
@@ -562,12 +638,11 @@ func TestVerifier_VerifyVP(t *testing.T) {
 		})
 		t.Run("JWT expired", func(t *testing.T) {
 			ctx := newMockContext(t)
-			ctx.keyResolver.EXPECT().ResolveKeyByID(keyID, gomock.Any(), resolver.NutsSigningKeyType).Return(publicKey, nil)
 
 			validAt := time.Date(2023, 10, 21, 12, 0, 0, 0, time.UTC)
 			vcs, err := ctx.verifier.VerifyVP(*presentation, false, false, &validAt)
 
-			assert.EqualError(t, err, "presentation(s) or credential(s) verification failed: unable to validate JWT signature: jwt.ParseString: failed to parse string: jwt.Validate: validation failed: \"exp\" not satisfied: token is expired")
+			assert.EqualError(t, err, "presentation(s) or credential(s) verification failed: invalid presentation: not valid at the given time")
 			assert.Empty(t, vcs)
 		})
 		t.Run("VP signer != VC credentialSubject.id", func(t *testing.T) {
@@ -698,7 +773,7 @@ func TestVerifier_VerifyVP(t *testing.T) {
 
 			vcs, err := ctx.verifier.doVerifyVP(mockVerifier, vp, true, true, &validAt)
 
-			assert.EqualError(t, err, "presentation(s) or credential(s) verification failed: presentation not valid at given time")
+			assert.EqualError(t, err, "presentation(s) or credential(s) verification failed: invalid presentation: proof is created after the given time")
 			assert.Empty(t, vcs)
 		})
 		t.Run("error - VC verification fails", func(t *testing.T) {

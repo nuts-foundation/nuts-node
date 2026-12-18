@@ -47,6 +47,7 @@ func CreateJWTPresentation(t *testing.T, subjectDID did.DID, tokenVisitor func(t
 		jwt.ExpirationKey: time.Now().Add(5 * time.Second).Unix(),
 		"nonce":           nutsCrypto.GenerateNonce(),
 		"vp": vc.VerifiablePresentation{
+			Context:              []ssi.URI{vc.VCContextV1URI()},
 			Type:                 []ssi.URI{vc.VerifiablePresentationTypeV1URI()},
 			VerifiableCredential: credentials,
 		},
