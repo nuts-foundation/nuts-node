@@ -600,6 +600,42 @@ func TestModule_update(t *testing.T) {
 	}
 }
 
+func TestModule_update_recoversFromPanic(t *testing.T) {
+	storageEngine := storage.NewTestStorageEngine(t)
+	require.NoError(t, storageEngine.Start())
+	resetStore(t, storageEngine.GetSQLDatabase())
+	ctrl := gomock.NewController(t)
+	mockVerifier := verifier.NewMockVerifier(ctrl)
+	mockVCR := vcr.NewMockVCR(ctrl)
+	mockVCR.EXPECT().Verifier().Return(mockVerifier).AnyTimes()
+	mockVerifier.EXPECT().VerifyVP(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
+	m := New(storageEngine, mockVCR, nil, nil)
+	m.config = DefaultConfig()
+	m.publicURL = test.MustParseURL("https://example.com")
+	m.config.Client.RefreshInterval = time.Millisecond
+	require.NoError(t, m.Configure(core.TestServerConfig()))
+	m.allDefinitions = testDefinitions()
+	httpClient := client.NewMockHTTPClient(ctrl)
+	calls := atomic.Int64{}
+	httpClient.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_, _, _ interface{}) (map[string]vc.VerifiablePresentation, string, int, error) {
+		if calls.Add(1) == 1 {
+			panic("panic in update")
+		}
+		return nil, testSeed, 0, nil
+	}).AnyTimes()
+	m.httpClient = httpClient
+
+	require.NoError(t, m.Start())
+	t.Cleanup(func() {
+		_ = m.Shutdown()
+	})
+
+	// the update loop continues after the panic
+	test.WaitFor(t, func() (bool, error) {
+		return calls.Load() > int64(len(m.allDefinitions)), nil
+	}, 5*time.Second, "timeout while waiting for update to continue after panic")
+}
+
 func TestModule_ActivateServiceForSubject(t *testing.T) {
 	t.Run("ok, syncs VPs immediately after registration", func(t *testing.T) {
 		storageEngine := storage.NewTestStorageEngine(t)

@@ -367,6 +367,25 @@ func TestAmbassador_callback(t *testing.T) {
 		assert.True(t, errors.Is(err, did.ErrInvalidContext))
 		assert.True(t, errors.Is(err, did.ErrDIDDocumentInvalid))
 	})
+
+	t.Run("nok - verificationMethod without publicKeyJwk", func(t *testing.T) {
+		tx := newTX()
+		ctx := newMockContext(t)
+		payload := `{
+  "@context": ["https://www.w3.org/ns/did/v1"],
+  "id": "did:nuts:Fx8kamg7Bom4gyEzmJc9t9QmWTkCwSxu3mrp3CbkehR",
+  "verificationMethod": [{
+    "id": "did:nuts:Fx8kamg7Bom4gyEzmJc9t9QmWTkCwSxu3mrp3CbkehR#0",
+    "type": "JsonWebKey2020",
+    "controller": "did:nuts:Fx8kamg7Bom4gyEzmJc9t9QmWTkCwSxu3mrp3CbkehR"
+  }],
+  "assertionMethod": ["#0"]
+}`
+
+		err := ctx.ambassador.callback(tx, []byte(payload))
+
+		assert.EqualError(t, err, "callback could not process new DID Document, DID Document integrity check failed: invalid verificationMethod: missing publicKeyJwk")
+	})
 }
 
 func TestAmbassador_handleCreateDIDDocument(t *testing.T) {
@@ -871,4 +890,23 @@ func toStoreTX(transaction dag.Transaction) didstore.Transaction {
 		Ref:         transaction.Ref(),
 		SigningTime: transaction.SigningTime(),
 	}
+}
+
+func TestAmbassador_findKeyByThumbprint(t *testing.T) {
+	t.Run("verificationMethod without publicKeyJwk is skipped", func(t *testing.T) {
+		didDocument, signingKey := newDidDoc(t)
+		thumbprint, err := signingKey.Thumbprint(thumbprintAlg)
+		require.NoError(t, err)
+		withoutKey := *didDocument.VerificationMethod[0]
+		withoutKey.PublicKeyJwk = nil
+		relationships := []did.VerificationRelationship{
+			{VerificationMethod: &withoutKey},
+			{VerificationMethod: didDocument.VerificationMethod[0]},
+		}
+
+		key, err := ambassador{}.findKeyByThumbprint(thumbprint, relationships)
+
+		require.NoError(t, err)
+		require.NotNil(t, key)
+	})
 }

@@ -272,6 +272,29 @@ func TestNotifier_Notify(t *testing.T) {
 		assert.Equal(t, int64(1), counter.N.Load())
 	})
 
+	t.Run("receiver panics - event is marked as failed", func(t *testing.T) {
+		transaction, _, _ := CreateTestTransaction(0)
+		event := Event{Hash: transaction.Ref(), Transaction: transaction}
+		kvStore := storage.CreateTestBBoltStore(t, path.Join(io.TestDirectory(t), "test.db"))
+		calls := atomic.Int64{}
+		s := NewNotifier(t.Name(), func(event Event) (bool, error) {
+			calls.Add(1)
+			panic("receiver panic")
+		}, WithPersistency(kvStore), WithRetryDelay(time.Nanosecond)).(*notifier)
+		defer s.Close()
+		_ = kvStore.Write(ctx, func(tx stoabs.WriteTx) error {
+			return s.Save(tx, event)
+		})
+
+		s.Notify(event)
+
+		events, err := s.GetFailedEvents()
+		require.NoError(t, err)
+		require.Len(t, events, 1)
+		assert.Equal(t, "receiver panicked: receiver panic", events[0].Error)
+		assert.Equal(t, int64(1), calls.Load())
+	})
+
 	t.Run("OK - prometheus counters updated", func(t *testing.T) {
 		counter := callbackCounter{}
 		notifyCounter := &prometheusCounter{}
@@ -416,6 +439,32 @@ func TestNotifier_Run(t *testing.T) {
 			index := strings.Index(string(stack), "dag.(*notifier).retry.func1")
 			return index != -1, nil
 		}, time.Second, "timeout while waiting for go routine to start")
+	})
+
+	t.Run("receiver panics - event is marked as failed", func(t *testing.T) {
+		ctx := context.Background()
+		kvStore := storage.CreateTestBBoltStore(t, path.Join(io.TestDirectory(t), "test.db"))
+		calls := atomic.Int64{}
+		s := NewNotifier(t.Name(), func(event Event) (bool, error) {
+			calls.Add(1)
+			panic("receiver panic")
+		}, WithPersistency(kvStore), WithRetryDelay(time.Millisecond)).(*notifier)
+		defer s.Close()
+		_ = kvStore.WriteShelf(ctx, s.shelfName(), func(writer stoabs.Writer) error {
+			bytes, _ := json.Marshal(event)
+			return writer.Put(stoabs.BytesKey(event.Hash.Slice()), bytes)
+		})
+
+		err := s.Run()
+
+		require.NoError(t, err)
+		events, err := s.GetFailedEvents()
+		require.NoError(t, err)
+		require.Len(t, events, 1)
+		assert.Equal(t, "receiver panicked: receiver panic", events[0].Error)
+		// not retried
+		time.Sleep(50 * time.Millisecond)
+		assert.Equal(t, int64(1), calls.Load())
 	})
 
 	t.Run("OK - does not retry unknown context errors", func(t *testing.T) {
