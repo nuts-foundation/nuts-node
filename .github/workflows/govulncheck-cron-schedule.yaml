@@ -73,10 +73,10 @@ jobs:
               })' govulncheck.json > reachable.json
 
           # The Go vulnerability database has no severities, so take them from the GitHub Advisory Database.
-          # It usually rates a new vulnerability a few days after publication; until then it is "unrated".
+          # It usually rates a new vulnerability a few days after publication; until then, or when the lookup fails, it is "unrated".
           echo '{}' > severities.json
           for cve in $(jq -r '.[].cve | select(. != "")' reachable.json); do
-            severity="$(gh api "/advisories?cve_id=${cve}" --jq '.[0].severity // ""')" || {
+            severity="$(timeout 20 gh api "/advisories?cve_id=${cve}" --jq '.[0].severity // ""')" || {
               echo "::warning::could not look up the severity of ${cve}"
               severity=""
             }
@@ -94,19 +94,33 @@ jobs:
           BRANCH: ${{ matrix.branches }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          # The result of the most recent run that has one. A run whose scan failed has none.
+          # Get the result of the most recent run that has one; a run whose scan failed has none.
+          # Returns non-zero when that can't be determined, as opposed to there being no earlier result.
+          fetch_previous() {
+            local runs run found
+            runs="$(timeout 30 gh run list --workflow govulncheck-cron-schedule.yaml --branch "$GITHUB_REF_NAME" --status completed --limit 10 --json databaseId --jq '.[].databaseId')" || return 1
+            for run in $runs; do
+              found="$(timeout 30 gh api "repos/${GH_REPO}/actions/runs/${run}/artifacts" --jq "any(.artifacts[]; .name == \"govulncheck-${BRANCH}\" and (.expired | not))")" || return 1
+              if [ "$found" = "true" ]; then
+                timeout 60 gh run download "$run" --name "govulncheck-${BRANCH}" --dir previous || return 1
+                jq -e '(.posted_at | type == "number") and (.findings | type == "array")' previous/state.json > /dev/null || return 1
+                echo "Comparing with run ${run}"
+                mv previous/state.json previous.json
+                return 0
+              fi
+            done
+            echo "No earlier result to compare with"
+          }
           echo '{"posted_at": 0, "findings": []}' > previous.json
-          runs="$(gh run list --workflow govulncheck-cron-schedule.yaml --branch "$GITHUB_REF_NAME" --status completed --limit 10 --json databaseId --jq '.[].databaseId')"
-          for run in $runs; do
-            if gh run download "$run" --name "govulncheck-${BRANCH}" --dir previous 2> /dev/null; then
-              echo "Comparing with run ${run}"
-              mv previous/state.json previous.json
-              break
-            fi
-          done
+          compared=true
+          # without the previous result all findings are reported, rather than none
+          fetch_previous || {
+            echo "::warning::could not get the result of the previous scan, reporting all findings"
+            compared=false
+          }
 
           # Post when something changed, and otherwise a reminder once a week while there are open findings.
-          jq --slurpfile previous previous.json --arg branch "$BRANCH" --arg url "$RUN_URL" --argjson now "$(date +%s)" '
+          jq --slurpfile previous previous.json --arg branch "$BRANCH" --arg url "$RUN_URL" --argjson now "$(date +%s)" --argjson compared "$compared" '
             # Slack reads &, < and > as control characters
             def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
             def link: "<https://pkg.go.dev/vuln/\(.id)|\(.id)>";
@@ -130,12 +144,15 @@ jobs:
             | (($new + $changed + $gone) | length > 0) as $is_changed
             # a bit less than 7 days, since scheduled runs do not start at an exact time
             | ($is_changed or (($current | length) > 0 and $now - $prev.posted_at > 6.5 * 86400)) as $notify
-            | (if $is_changed then
+            | (if $compared | not then "\($current | length) open"
+              elif $is_changed then
                 [($new | select(length > 0) | "\(length) new"), ($changed | select(length > 0) | "\(length) updated"),
                  ($gone | select(length > 0) | "\(length) resolved"), "\($current | length) open"] | join(", ")
               else "no changes, \($current | length) open" end) as $counts
             | "govulncheck on \($branch): \($counts)" as $title
-            | (if $is_changed then
+            | (if $compared | not then
+                ["Could not compare with the previous scan, so this lists all findings."] + ($current | section("Open"; line))
+              elif $is_changed then
                 ($new | section("New"; line)) + ($changed | section("Updated severity or fix"; line))
                 + ($gone | section("Resolved"; "• \(link) \(.summary[:120] | esc)"))
                 + ($same | section("Still open"; "• \(link) [\(.severity)]"))
@@ -156,21 +173,31 @@ jobs:
           jq .state result.json > state.json
           jq .payload result.json > slack-payload.json
           jq -r '.title' result.json
-          echo "notify=$(jq .notify result.json)" >> "$GITHUB_OUTPUT"
+          {
+            echo "notify=$(jq .notify result.json)"
+            echo "compared=${compared}"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: create slack message for failed scan
+      - name: create slack message for failure
         if: ${{ failure() }}
         shell: bash
         env:
           BRANCH: ${{ matrix.branches }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          jq -n --arg branch "$BRANCH" --arg url "$RUN_URL" '
-            "govulncheck on \($branch): the scan could not complete" as $title
+          # the scan may have succeeded, with only the steps after it failing
+          count="$(jq length reachable.json 2> /dev/null || true)"
+          jq -n --arg branch "$BRANCH" --arg url "$RUN_URL" --arg count "$count" '
+            (if $count == "" then
+              {title: "the scan could not complete", text: "This is not a report of vulnerabilities."}
+            else
+              {title: "\($count) open, but creating the report failed", text: "See the workflow for the findings."}
+            end) as $message
+            | "govulncheck on \($branch): \($message.title)" as $title
             | {
                 text: $title,
                 blocks: [
-                  {type: "section", text: {type: "mrkdwn", text: "*\($title)*\nThis is not a report of vulnerabilities."}},
+                  {type: "section", text: {type: "mrkdwn", text: "*\($title)*\n\($message.text)"}},
                   {type: "actions", elements: [{type: "button", text: {type: "plain_text", text: ":github: View workflow"}, url: $url}]}
                 ]
               }' > slack-payload.json
@@ -184,22 +211,28 @@ jobs:
           webhook-type: incoming-webhook
           payload-file-path: slack-payload.json
 
-      # Only reached when the scan completed and any message was sent, so a change that was not posted is reported by the next run.
+      # Skipped when posting to Slack or the comparison failed, so the next run compares with the last result that was reported.
       - name: save result for next scan
+        if: ${{ steps.compare.outputs.compared == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: govulncheck-${{ matrix.branches }}
           path: state.json
 
       - name: fail on findings
+        # also when an earlier step failed, so the findings are always in the workflow summary
+        if: ${{ !cancelled() && hashFiles('reachable.json') != '' }}
         shell: bash
         run: |
-          count="$(jq '.findings | length' state.json)"
+          # findings.json is the same list with severities
+          list=reachable.json
+          if [ -s findings.json ]; then list=findings.json; fi
+          count="$(jq length "$list")"
           if [ "$count" -gt 0 ]; then
             {
               echo "### Reachable vulnerabilities"
               echo
-              jq -r '.findings[] | "- [\(.id)](https://pkg.go.dev/vuln/\(.id)) [\(.severity)] \(.summary) (\(if .fixed == "" then "no fix available" else "fixed in \(.fixed)" end))"' state.json
+              jq -r '.[] | "- [\(.id)](https://pkg.go.dev/vuln/\(.id)) [\(.severity // "unrated")] \(.summary) (\(if .fixed == "" then "no fix available" else "fixed in \(.fixed)" end))"' "$list"
             } | tee -a "$GITHUB_STEP_SUMMARY"
             # call traces, to see how our code reaches the vulnerabilities
             govulncheck -mode=convert < govulncheck.json || true
