@@ -44,7 +44,73 @@ jobs:
           go-version-file: 'go.mod' # test against go.mod since 'stable' is not valid for older branches
           go-package: ./...
           repo-checkout: false # will auto-checkout the default branch if left on true
-          output-format: 'text' # other values will always result in successful completion of the action, we need it fail on vulnerabilities
+          output-format: 'json' # in this format the action succeeds whatever it finds, the next step fails on vulnerabilities
+          output-file: 'govulncheck.json'
+
+      - name: Check findings
+        shell: bash # explicitly, for pipefail
+        run: |
+          # fail on output this check does not understand, rather than report nothing
+          if ! jq -e -s 'any(.[]; .config.scan_level? == "symbol" and ((.config.protocol_version? // "") | startswith("v1.")))' govulncheck.json > /dev/null; then
+            echo "::error::govulncheck.json is not symbol-level govulncheck output in protocol v1"
+            exit 1
+          fi
+
+          # Only findings with a function in the trace are reachable from our code, same as what the text format fails on.
+          jq -s '
+            (map(.osv? // empty | {key: .id, value: .summary}) | from_entries) as $summaries
+            | map(.finding? // empty | select(.trace[0].function != null))
+            | group_by(.osv)
+            | map({
+                id: .[0].osv,
+                summary: ($summaries[.[0].osv] // ""),
+                fixed: (map(if .fixed_version then "\(.trace[0].module) \(.fixed_version)" else empty end) | unique | join(", "))
+              })' govulncheck.json > findings.json
+
+          count="$(jq length findings.json)"
+          if [ "$count" -gt 0 ]; then
+            {
+              echo "### Reachable vulnerabilities"
+              echo
+              jq -r '.[] | "- [\(.id)](https://pkg.go.dev/vuln/\(.id)) \(.summary) (\(if .fixed == "" then "no fix available" else "fixed in \(.fixed)" end))"' findings.json
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+            # call traces, to see how our code reaches the vulnerabilities
+            govulncheck -mode=convert < govulncheck.json || true
+            echo "::error::${count} reachable vulnerabilities found"
+            exit 1
+          fi
+
+      - name: create slack message
+        if: ${{ failure() }}
+        shell: bash
+        env:
+          BRANCH: ${{ matrix.branches }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # no findings means that the scan itself failed
+          [ -s findings.json ] || echo '[]' > findings.json
+          # Slack reads &, < and > as control characters and limits a text block to 3000 characters
+          jq --arg branch "$BRANCH" --arg url "$RUN_URL" '
+            def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+            (if length == 0 then
+              {title: "govulncheck could not complete on \($branch)", icon: ":warning:", lines: ["The scan itself failed, so this is not a report of vulnerabilities."]}
+            else
+              {
+                title: "govulncheck: \(length) reachable \(if length == 1 then "vulnerability" else "vulnerabilities" end) on \($branch)",
+                icon: ":rotating_light:",
+                lines: (
+                  (.[:10] | map("• <https://pkg.go.dev/vuln/\(.id)|\(.id)> \(.summary[:150] | esc) (\(if .fixed == "" then "no fix available" else "fixed in \(.fixed[:80] | esc)" end))"))
+                  + (if length > 10 then ["... and \(length - 10) more"] else [] end)
+                )
+              }
+            end)
+            | {
+                text: .title,
+                blocks: [
+                  {type: "section", text: {type: "mrkdwn", text: "*\(.title)* \(.icon)\n\(.lines | join("\n"))"}},
+                  {type: "actions", elements: [{type: "button", text: {type: "plain_text", text: ":github: Failed workflow"}, url: $url}]}
+                ]
+              }' findings.json > slack-payload.json
 
       - name: notify slack
         # this uses our own 'Github notifications' app in slack
@@ -53,29 +119,4 @@ jobs:
         with:
           webhook: ${{ secrets.SLACK_WEBHOOK_URL_NUTS_CORE_TEAM }} # webhook is linked to a specific slack channel
           webhook-type: incoming-webhook
-          payload: |
-            {
-              "text": "GitHub Action failed",
-              "blocks": [
-                {
-                  "type": "section",
-                  "text": {
-                    "type": "mrkdwn",
-                    "text": "*Vulnerabilities detected on a production branch* :rotating_light:\n govulncheck detected vulnerabilities on one of the production branches.\n See workflow for more info."
-                  }
-                },
-                {
-                  "type": "actions",
-                  "elements": [
-                    {
-                      "type": "button",
-                      "text": {
-                        "type": "plain_text",
-                        "text": ":github: Failed workflow"
-                      },
-                      "url": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-                    }
-                  ]
-                }
-              ]
-            }
+          payload-file-path: slack-payload.json
