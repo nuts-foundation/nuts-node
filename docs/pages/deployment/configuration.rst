@@ -82,7 +82,8 @@ In fact, running in strict mode is the only way to enable IRMA's production mode
 In addition, it requires ``auth.irma.schememanager=pbdf`` and the ``auth.publicurl`` where the IRMA client can reach the server must be set.
 
 As a general safety precaution ``auth.contractvalidators`` ignores the ``dummy`` option if configured,
-requesting an access token from another node on ``/n2n/auth/v1/accesstoken`` does not return any error details,
+requesting an access token from another node on ``/n2n/auth/v1/accesstoken`` does not return details of internal errors
+(the reason why a request is refused is still returned),
 ``auth.accesstokenlifespan`` is always 60 seconds, ``http.default.cors.origin`` does not allow a wildcard (``*``),
 json-ld context can only be downloaded from trusted domains configured in ``jsonld.contexts.remoteallowlist``,
 and the ``internalratelimiter`` is always on.
@@ -96,7 +97,8 @@ Credentials issued by the requester
 
 .. warning::
 
-    ``auth.requesterissuedcredentials`` is deprecated. It only exists for existing integrations. Don't use it for new ones: it can be removed in a future version, without a replacement.
+    ``auth.requesterissuedcredentials`` is deprecated. It only exists for existing integrations. Don't use it for new ones.
+    The setting only exists in v5.4 and has no replacement: v6 doesn't support it, and refuses these credentials.
 
 A v1 access token request can contain Verifiable Credentials.
 By default, the node of the authorizer (which issues the access token) only accepts a credential if the requester is its subject.
@@ -124,6 +126,9 @@ Listing a type does not make its issuers trusted.
 The access token contains the IDs of the accepted credentials, which token introspection returns in ``vcs``.
 A credential is only included in ``resolvedVCs`` if the node of the authorizer has it and trusts its issuer for that type.
 Resource servers must therefore use ``resolvedVCs`` when they base a decision on a credential.
+
+A node automatically trusts an issuer for a credential type as soon as that issuer issues such a credential on that same node.
+So if the requester and the authorizer are on the same node, the credential is included in ``resolvedVCs`` without anyone having trusted its issuer explicitly.
 
 .. _node-http-services-baseurl:
 

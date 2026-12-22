@@ -23,6 +23,7 @@ import (
 	"path"
 	"time"
 
+	"github.com/nuts-foundation/nuts-node/v5/auth/log"
 	"github.com/nuts-foundation/nuts-node/v5/auth/services"
 	"github.com/nuts-foundation/nuts-node/v5/auth/services/notary"
 	"github.com/nuts-foundation/nuts-node/v5/auth/services/oauth"
@@ -114,6 +115,9 @@ func (auth *Auth) Configure(config core.ServerConfig) error {
 
 	if err := auth.config.validateRequesterIssuedCredentials(); err != nil {
 		return err
+	}
+	if len(auth.config.RequesterIssuedCredentials) > 0 {
+		log.Logger().Warn("Deprecated: `auth.requesterissuedcredentials` only exists for existing integrations and isn't supported in v6")
 	}
 
 	auth.contractNotary = notary.NewNotary(notary.Config{

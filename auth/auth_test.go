@@ -24,7 +24,10 @@ import (
 	"github.com/nuts-foundation/nuts-node/v5/pki"
 	"github.com/nuts-foundation/nuts-node/v5/vcr"
 	"github.com/nuts-foundation/nuts-node/v5/vdr/didstore"
+	"github.com/sirupsen/logrus"
+	logTest "github.com/sirupsen/logrus/hooks/test"
 	"go.uber.org/mock/gomock"
+	"reflect"
 	"testing"
 
 	"github.com/nuts-foundation/nuts-node/v5/core"
@@ -108,7 +111,23 @@ func TestAuth_Configure(t *testing.T) {
 		authCfg := TestConfig()
 		authCfg.RequesterIssuedCredentials = []string{"ExampleCredential", "Other-Example_Credential2"}
 		i := testInstance(t, authCfg)
-		assert.NoError(t, i.Configure(tlsServerConfig))
+		logHook := captureLogs(t)
+
+		require.NoError(t, i.Configure(tlsServerConfig))
+
+		// The authorization server doesn't expose the list, so read its field to check that the setting is passed on.
+		listed := reflect.ValueOf(i.AuthzServer()).Elem().FieldByName("requesterIssuedCredentials")
+		assert.Equal(t, "[ExampleCredential Other-Example_Credential2]", fmt.Sprint(listed))
+		assert.Contains(t, logMessages(logHook), requesterIssuedCredentialsWarning)
+	})
+
+	t.Run("ok - no deprecation warning without requester issued credentials", func(t *testing.T) {
+		i := testInstance(t, TestConfig())
+		logHook := captureLogs(t)
+
+		require.NoError(t, i.Configure(tlsServerConfig))
+
+		assert.NotContains(t, logMessages(logHook), requesterIssuedCredentialsWarning)
 	})
 
 	t.Run("error - invalid requester issued credentials", func(t *testing.T) {
@@ -133,6 +152,27 @@ func TestAuth_Configure(t *testing.T) {
 			})
 		}
 	})
+}
+
+const requesterIssuedCredentialsWarning = "Deprecated: `auth.requesterissuedcredentials` only exists for existing integrations and isn't supported in v6"
+
+// captureLogs records what is logged during the test.
+func captureLogs(t *testing.T) *logTest.Hook {
+	hook := new(logTest.Hook)
+	previous := logrus.StandardLogger().ReplaceHooks(logrus.LevelHooks{})
+	logrus.AddHook(hook)
+	t.Cleanup(func() {
+		logrus.StandardLogger().ReplaceHooks(previous)
+	})
+	return hook
+}
+
+func logMessages(hook *logTest.Hook) []string {
+	var messages []string
+	for _, entry := range hook.AllEntries() {
+		messages = append(messages, entry.Message)
+	}
+	return messages
 }
 
 func TestAuth_Name(t *testing.T) {
