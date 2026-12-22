@@ -14,7 +14,7 @@ echo "------------------------------------"
 docker compose up --wait
 
 # Wait for Nuts Network nodes to build connections
-sleep 1
+waitForDiagnostic "nodeB" connected_peers_count 1
 
 # create 200 new DID documents on each node
 echo "------------------------------------"

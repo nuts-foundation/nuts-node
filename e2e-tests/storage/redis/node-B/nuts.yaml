@@ -14,6 +14,8 @@ crypto:
 network:
   bootstrapnodes: nodeA:5555
   grpcaddr:	:5555
+  v2:
+    gossipinterval: 500
 tls:
   truststorefile: /opt/nuts/truststore.pem
   certfile: /opt/nuts/certificate-and-key.pem
