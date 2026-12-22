@@ -1,60 +1,58 @@
 #!/usr/bin/env bash
 
-function waitForTXCount {
-  SERVICE_NAME=$1
-  URL=$2
-  TX_COUNT=$3
-  TIMEOUT=$4
-  printf "Waiting for service '%s' to contain %s transactions" $SERVICE_NAME $TX_COUNT
-  done=false
-  retry=0
-  while [ $retry -lt $TIMEOUT ]; do
-
-    RESPONSE=$(curl -s $URL)
-    if echo $RESPONSE | grep -q "transaction_count: $TX_COUNT"; then
-      done=true
-      break
+# waitFor calls a function until it succeeds, and exits with the Docker logs if that takes too long.
+# Args:    description, timeout in seconds, function to call with its arguments
+function waitFor {
+  local description=$1
+  local timeout=$2
+  local deadline=$((SECONDS + timeout))
+  printf "Waiting for %s" "$description"
+  until "${@:3}"; do
+    if [ $SECONDS -ge $deadline ]; then
+      echo ""
+      echo "FAILED: timeout after $timeout seconds, waiting for $description" 1>&2
+      exitWithDockerLogs 1
     fi
-
     printf "."
-    sleep 1
-    retry=$[$retry+1]
+    sleep 0.2
   done
-
-  if [ $done == false ]; then
-    printf "FAILED: Service '%s' did not get %d transaction within %d seconds" $SERVICE_NAME $TX_COUNT $TIMEOUT
-    exitWithDockerLogs 1
-  fi
   echo ""
+}
+
+# hasTXCount checks whether a node has exactly the given number of transactions
+# Args:    diagnostics URL, number of transactions
+function hasTXCount {
+  curl -s "$1" | grep -qE "transaction_count: $2$"
+}
+
+# waitForTXCount waits for a Nuts node to contain a number of transactions
+# Args:    service name, diagnostics URL, number of transactions, timeout in seconds
+function waitForTXCount {
+  waitFor "service '$1' to contain $3 transactions" "$4" hasTXCount "$2" "$3"
+}
+
+# hasDiagnostic checks whether a Nuts node's diagnostics contain the given value for a key
+# Args:    service name, key to check, expected value
+function hasDiagnostic {
+  docker compose exec -T "$1" nuts status | grep -qE "${2}: ${3}[[:space:]]*$"
 }
 
 # waitForDiagnostic waits for a Nuts node's diagnostic to display a certain value for a given key
 # Args:    service name, key to check, expected value
 function waitForDiagnostic {
-  SERVICE_NAME=$1
-  KEY=$2
-  VALUE=$3
-  TIMEOUT=10
-  printf "Waiting for service '%s' diagnostic (%s: %s)" $SERVICE_NAME $KEY $VALUE
-  done=false
-  retry=0
-  while [ $retry -lt $TIMEOUT ]; do
-    RESPONSE=$(docker compose exec $SERVICE_NAME nuts status)
-    if echo $RESPONSE | grep -q "${KEY}: ${VALUE}"; then
-      done=true
-      break
-    fi
+  waitFor "service '$1' diagnostic ($2: $3)" 10 hasDiagnostic "$1" "$2" "$3"
+}
 
-    printf "."
-    sleep 1
-    retry=$[$retry+1]
-  done
+# countLogMessages returns how many times a container logged a message
+# Args:    container name, message
+function countLogMessages {
+  docker logs "$1" 2>&1 | grep -c "$2"
+}
 
-  if [ $done == false ]; then
-    echo "FAILED"
-    exitWithDockerLogs 1
-  fi
-  echo ""
+# hasLogMessages checks whether a container logged a message at least the given number of times
+# Args:    container name, message, number of times
+function hasLogMessages {
+  [ "$(countLogMessages "$1" "$2")" -ge "$3" ]
 }
 
 function exitWithDockerLogs {
@@ -88,17 +86,17 @@ function setupNode() {
   echo "$did"
 }
 
-# assertDiagnostic checks whether a certain string appears on a node's diagnostics page.
+# hasDiagnosticsLine checks whether a line on a node's diagnostics page ends with the given string
+# Args: node HTTP address, string to find
+function hasDiagnosticsLine() {
+  curl -s "$1/status/diagnostics" | grep -q "${2}$"
+}
+
+# assertDiagnostic waits for a certain string to appear on a node's diagnostics page.
+# It waits because a node applies credentials and revocations asynchronously.
 # Args: node HTTP address, string to assert
 function assertDiagnostic() {
-  RESPONSE=$(curl -s "$1/status/diagnostics")
-  if echo $RESPONSE | grep -q "${2}"; then
-    echo "Diagnostics contains '${2}'"
-  else
-    echo "FAILED: diagnostics does not report '${2}'" 1>&2
-    echo $RESPONSE
-    exitWithDockerLogs 1
-  fi
+  waitFor "diagnostics of $1 to contain '$2'" 10 hasDiagnosticsLine "$1" "$2"
 }
 
 # readDiagnostic reads a specific value from the node's diagnostics page.
