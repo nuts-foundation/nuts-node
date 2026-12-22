@@ -50,6 +50,9 @@ type Issuer interface {
 	// The publish param indicates if the credendential should be published to the network.
 	// The public param instructs the Publisher to publish the param with a certain visibility.
 	Issue(ctx context.Context, unsignedCredential vc.VerifiableCredential, publish, public bool) (*vc.VerifiableCredential, error)
+	// IssueUnstored issues a credential like Issue, but doesn't store or publish it, and doesn't change which issuers are trusted.
+	// It's meant for short-lived credentials that are only used once. They can't be searched or revoked.
+	IssueUnstored(ctx context.Context, unsignedCredential vc.VerifiableCredential) (*vc.VerifiableCredential, error)
 	// Revoke revokes a credential by the provided type.
 	// It requires access to the private key of the issuer which will be used to sign the revocation.
 	// It returns an error when the credential is not issued by this node or is already revoked.

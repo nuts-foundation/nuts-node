@@ -86,10 +86,8 @@ type issuer struct {
 	walletResolver   openid4vci.IdentifierResolver
 }
 
-// Issue creates a new credential, signs, stores it.
-// If publish is true, it publishes the credential to the network using the configured Publisher
-// Use the public flag to pass the visibility settings to the Publisher.
-func (i issuer) Issue(ctx context.Context, credentialOptions vc.VerifiableCredential, publish, public bool) (*vc.VerifiableCredential, error) {
+// IssueUnstored creates and signs a credential, without storing or publishing it.
+func (i issuer) IssueUnstored(ctx context.Context, credentialOptions vc.VerifiableCredential) (*vc.VerifiableCredential, error) {
 	createdVC, err := i.buildVC(ctx, credentialOptions)
 	if err != nil {
 		return nil, err
@@ -106,6 +104,17 @@ func (i issuer) Issue(ctx context.Context, credentialOptions vc.VerifiableCreden
 	// Validate the VC using the type-specific validator
 	validator := credential.FindValidator(*createdVC)
 	if err := validator.Validate(*createdVC); err != nil {
+		return nil, err
+	}
+	return createdVC, nil
+}
+
+// Issue creates a new credential, signs, stores it.
+// If publish is true, it publishes the credential to the network using the configured Publisher
+// Use the public flag to pass the visibility settings to the Publisher.
+func (i issuer) Issue(ctx context.Context, credentialOptions vc.VerifiableCredential, publish, public bool) (*vc.VerifiableCredential, error) {
+	createdVC, err := i.IssueUnstored(ctx, credentialOptions)
+	if err != nil {
 		return nil, err
 	}
 

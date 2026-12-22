@@ -171,6 +171,52 @@ func Test_issuer_buildVC(t *testing.T) {
 	})
 }
 
+func Test_issuer_IssueUnstored(t *testing.T) {
+	credentialType := ssi.MustParseURI("HumanCredential")
+	issuerDID := did.MustParseDID("did:nuts:123")
+	credentialOptions := vc.VerifiableCredential{
+		Context:           []ssi.URI{credential.NutsV1ContextURI},
+		Type:              []ssi.URI{credentialType},
+		Issuer:            issuerDID.URI(),
+		CredentialSubject: []interface{}{map[string]interface{}{"id": issuerDID.String()}},
+	}
+	ctx := audit.TestContext()
+	newIssuer := func(t *testing.T) issuer {
+		ctrl := gomock.NewController(t)
+		keyResolverMock := NewMockkeyResolver(ctrl)
+		keyResolverMock.EXPECT().ResolveAssertionKey(ctx, gomock.Any()).Return(crypto.NewTestKey(issuerDID.String()+"#abc"), nil)
+		return issuer{
+			keyResolver: keyResolverMock,
+			// fails the test when it's called
+			store:         NewMockStore(ctrl),
+			jsonldManager: jsonld.NewTestJSONLDManager(t),
+			trustConfig:   trust.NewConfig(path.Join(io.TestDirectory(t), "trust.config")),
+			keyStore:      crypto.NewMemoryCryptoInstance(),
+		}
+	}
+
+	t.Run("ok - signed, but not stored or trusted", func(t *testing.T) {
+		sut := newIssuer(t)
+
+		result, err := sut.IssueUnstored(ctx, credentialOptions)
+
+		require.NoError(t, err)
+		proofs, _ := result.Proofs()
+		require.Len(t, proofs, 1)
+		assert.Equal(t, issuerDID.String()+"#abc", proofs[0].VerificationMethod.String())
+		assert.False(t, sut.trustConfig.IsTrusted(credentialType, result.Issuer))
+	})
+
+	t.Run("error - property that isn't defined by the context", func(t *testing.T) {
+		options := credentialOptions
+		options.CredentialSubject = []interface{}{map[string]interface{}{"id": issuerDID.String(), "undefined": "value"}}
+
+		_, err := newIssuer(t).IssueUnstored(ctx, options)
+
+		assert.ErrorContains(t, err, "invalid property")
+	})
+}
+
 func Test_issuer_Issue(t *testing.T) {
 	credentialType := ssi.MustParseURI("HumanCredential")
 	issuerDID := did.MustParseDID("did:nuts:123")

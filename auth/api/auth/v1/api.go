@@ -194,7 +194,7 @@ func (w Wrapper) GetContractByType(_ context.Context, request GetContractByTypeR
 	}
 
 	// get contract
-	authContract := contract.StandardContractTemplates.Get(contract.Type(request.ContractType), contractLanguage, contractVersion)
+	authContract := w.Auth.ContractNotary().ContractTemplate(contract.Type(request.ContractType), contractLanguage, contractVersion)
 	if authContract == nil {
 		return nil, core.NotFoundError("could not find contract template")
 	}
@@ -234,7 +234,7 @@ func (w Wrapper) DrawUpContract(ctx context.Context, request DrawUpContractReque
 		}
 	}
 
-	template := contract.StandardContractTemplates.Get(contract.Type(request.Body.Type), contract.Language(request.Body.Language), contract.Version(request.Body.Version))
+	template := w.Auth.ContractNotary().ContractTemplate(contract.Type(request.Body.Type), contract.Language(request.Body.Language), contract.Version(request.Body.Version))
 	if template == nil {
 		return nil, core.NotFoundError("no contract found for given combination of type, version, and language")
 	}

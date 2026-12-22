@@ -91,6 +91,8 @@ func createContext(t *testing.T) *TestContext {
 		relyingParty:   relyingParty,
 	}
 
+	contractNotary.EXPECT().ContractTemplate(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(contract.StandardContractTemplates.Get).AnyTimes()
+
 	requestCtx := audit.TestContext()
 
 	return &TestContext{
@@ -211,6 +213,25 @@ func TestWrapper_GetContractByType(t *testing.T) {
 
 		assert.Equal(t, expectedResponse, response)
 		assert.Nil(t, err)
+	})
+
+	t.Run("get a contract that is not a standard template", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		notaryMock := services.NewMockContractNotary(ctrl)
+		wrapper := Wrapper{Auth: &mockAuthClient{ctrl: ctrl, contractNotary: notaryMock}}
+		cVersion := "v1"
+		cLanguage := "NL"
+		notaryMock.EXPECT().ContractTemplate(contract.Type("PatientLogin"), contract.Language("NL"), contract.Version("v1")).
+			Return(&contract.Template{Type: "PatientLogin", Language: "NL", Version: "v1", Template: "text"})
+
+		response, err := wrapper.GetContractByType(audit.TestContext(), GetContractByTypeRequestObject{
+			ContractType: "PatientLogin",
+			Params:       GetContractByTypeParams{Version: &cVersion, Language: &cLanguage},
+		})
+
+		require.NoError(t, err)
+		assert.Equal(t, ContractType("PatientLogin"), response.(GetContractByType200JSONResponse).Type)
+		assert.Equal(t, "text", *response.(GetContractByType200JSONResponse).Template)
 	})
 
 	t.Run("get an unknown contract", func(t *testing.T) {
