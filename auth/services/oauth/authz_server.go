@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/lestrrat-go/jwx/jws"
@@ -86,6 +87,8 @@ type authzServer struct {
 	secureMode          bool
 	clockSkew           time.Duration
 	accessTokenLifeSpan time.Duration
+	// requesterIssuedCredentials lists the credential types that the requester may issue to the authorizer.
+	requesterIssuedCredentials []string
 }
 
 type validationContext struct {
@@ -172,16 +175,18 @@ func (c validationContext) verifiableCredentials() ([]vc2.VerifiableCredential, 
 func NewAuthorizationServer(
 	store didstore.Store, vcFinder vcr.Finder, vcVerifier verifier.Verifier,
 	serviceResolver didman.CompoundServiceResolver, privateKeyStore nutsCrypto.KeyStore,
-	contractNotary services.ContractNotary, jsonldManager jsonld.JSONLD, accessTokenLifeSpan time.Duration) AuthorizationServer {
+	contractNotary services.ContractNotary, jsonldManager jsonld.JSONLD, accessTokenLifeSpan time.Duration,
+	requesterIssuedCredentials []string) AuthorizationServer {
 	return &authzServer{
-		keyResolver:         didservice.KeyResolver{Store: store},
-		serviceResolver:     serviceResolver,
-		contractNotary:      contractNotary,
-		jsonldManager:       jsonldManager,
-		vcFinder:            vcFinder,
-		vcVerifier:          vcVerifier,
-		privateKeyStore:     privateKeyStore,
-		accessTokenLifeSpan: accessTokenLifeSpan,
+		keyResolver:                didservice.KeyResolver{Store: store},
+		serviceResolver:            serviceResolver,
+		contractNotary:             contractNotary,
+		jsonldManager:              jsonldManager,
+		vcFinder:                   vcFinder,
+		vcVerifier:                 vcVerifier,
+		privateKeyStore:            privateKeyStore,
+		accessTokenLifeSpan:        accessTokenLifeSpan,
+		requesterIssuedCredentials: requesterIssuedCredentials,
 	}
 }
 
@@ -447,6 +452,7 @@ func (s *authzServer) validateSubject(ctx context.Context, validationCtx *valida
 // Every credential must be valid (including its signature), have an ID that starts with the DID of its issuer,
 // and have the requester (jwt.iss) as credentialSubject.
 // NutsAuthorizationCredentials must also be issued by the authorizer (jwt.sub).
+// Credentials of a type in requesterIssuedCredentials may also be issued by the requester with the authorizer as credentialSubject.
 // Only the IDs of the credentials end up in the access token.
 func (s *authzServer) validateAuthorizationCredentials(context *validationContext) error {
 	vcs, err := context.verifiableCredentials()
@@ -498,11 +504,12 @@ func (s *authzServer) validateAuthorizationCredentials(context *validationContex
 		}
 
 		// Any other credential must be about the requester: its credentialSubject.id equals the iss field of the JWT.
+		// The exception is a credential of a configured type that the requester issued to the authorizer.
 		subjectID, err := credentialSubjectID(cred)
 		if err != nil {
 			return fmt.Errorf(errInvalidVCClaim, err)
 		}
-		if subjectID != iss {
+		if subjectID != iss && !(subjectID == sub && cred.Issuer.String() == iss && s.isRequesterIssuedType(cred)) {
 			return fmt.Errorf(errInvalidVCClaim, fmt.Errorf("credentialSubject.ID %s of credential with ID: %s does not match jwt.iss: %s", subjectID, cred.ID.String(), iss))
 		}
 	}
@@ -514,6 +521,13 @@ func (s *authzServer) validateAuthorizationCredentials(context *validationContex
 	}
 
 	return nil
+}
+
+// isRequesterIssuedType returns true when the credential has exactly one type besides VerifiableCredential,
+// and that type is listed in requesterIssuedCredentials.
+func (s *authzServer) isRequesterIssuedType(cred vc2.VerifiableCredential) bool {
+	specificTypes := credential.ExtractTypes(cred)
+	return len(specificTypes) == 1 && slices.Contains(s.requesterIssuedCredentials, specificTypes[0])
 }
 
 // validateCredentialID checks that the ID of the credential starts with the DID of its issuer.

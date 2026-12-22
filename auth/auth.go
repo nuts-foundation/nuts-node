@@ -112,6 +112,10 @@ func (auth *Auth) Configure(config core.ServerConfig) error {
 		return ErrMissingPublicURL
 	}
 
+	if err := auth.config.validateRequesterIssuedCredentials(); err != nil {
+		return err
+	}
+
 	auth.contractNotary = notary.NewNotary(notary.Config{
 		PublicURL:             auth.config.PublicURL,
 		IrmaConfigPath:        path.Join(config.Datadir, "irma"),
@@ -138,7 +142,7 @@ func (auth *Auth) Configure(config core.ServerConfig) error {
 
 	accessTokenLifeSpan := time.Duration(auth.config.AccessTokenLifeSpan) * time.Second
 	auth.authzServer = oauth.NewAuthorizationServer(auth.registry, auth.vcr, auth.vcr.Verifier(), auth.serviceResolver,
-		auth.keyStore, auth.contractNotary, auth.jsonldManager, accessTokenLifeSpan)
+		auth.keyStore, auth.contractNotary, auth.jsonldManager, accessTokenLifeSpan, auth.config.RequesterIssuedCredentials)
 	auth.relyingParty = oauth.NewRelyingParty(auth.registry, auth.serviceResolver,
 		auth.keyStore, time.Duration(auth.config.HTTPTimeout)*time.Second, tlsConfig)
 

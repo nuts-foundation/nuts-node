@@ -89,6 +89,42 @@ and the ``internalratelimiter`` is always on.
 
 Interacting with remote Nuts nodes requires HTTPS: it will refuse to connect to plain HTTP endpoints when in strict mode.
 
+.. _requester-issued-credentials:
+
+Credentials issued by the requester
+***********************************
+
+.. warning::
+
+    ``auth.requesterissuedcredentials`` is deprecated. It only exists for existing integrations. Don't use it for new ones: it can be removed in a future version, without a replacement.
+
+A v1 access token request can contain Verifiable Credentials.
+By default, the node of the authorizer (which issues the access token) only accepts a credential if the requester is its subject.
+Some use cases have a credential the other way around: issued by the requester, with the authorizer as subject.
+To accept these, list their types in ``auth.requesterissuedcredentials`` on the node of the authorizer:
+
+.. code-block:: yaml
+
+    auth:
+      requesterissuedcredentials:
+        - ExampleCredential
+
+The list is empty by default. A credential of a listed type is then also accepted if:
+
+- the listed type is its only type, besides ``VerifiableCredential``,
+- its issuer is the requester, and
+- its only subject is the authorizer.
+
+All other checks on the credential, such as its signature, validity period and revocation, stay the same.
+
+List a type by its name, exactly as it is written in the credential: the match is case-sensitive, and wildcards and full IRIs are not supported.
+``VerifiableCredential``, ``NutsAuthorizationCredential`` and ``NutsOrganizationCredential`` can't be listed. The node doesn't start if the list contains an invalid entry.
+
+Listing a type does not make its issuers trusted.
+The access token contains the IDs of the accepted credentials, which token introspection returns in ``vcs``.
+A credential is only included in ``resolvedVCs`` if the node of the authorizer has it and trusts its issuer for that type.
+Resource servers must therefore use ``resolvedVCs`` when they base a decision on a credential.
+
 .. _node-http-services-baseurl:
 
 Registering ``node-http-services-baseurl``

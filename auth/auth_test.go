@@ -19,6 +19,7 @@
 package auth
 
 import (
+	"fmt"
 	"github.com/nuts-foundation/nuts-node/v5/crypto"
 	"github.com/nuts-foundation/nuts-node/v5/pki"
 	"github.com/nuts-foundation/nuts-node/v5/vcr"
@@ -101,6 +102,36 @@ func TestAuth_Configure(t *testing.T) {
 		pkiProvider.EXPECT().CreateTLSConfig(gomock.Any()).Return(nil, assert.AnError)
 		err := i.Configure(tlsServerConfig)
 		assert.ErrorIs(t, err, assert.AnError)
+	})
+
+	t.Run("ok - requester issued credentials", func(t *testing.T) {
+		authCfg := TestConfig()
+		authCfg.RequesterIssuedCredentials = []string{"ExampleCredential", "Other-Example_Credential2"}
+		i := testInstance(t, authCfg)
+		assert.NoError(t, i.Configure(tlsServerConfig))
+	})
+
+	t.Run("error - invalid requester issued credentials", func(t *testing.T) {
+		for name, value := range map[string]string{
+			"empty":                       "",
+			"blank":                       " ",
+			"surrounding whitespace":      " ExampleCredential",
+			"wildcard":                    "*",
+			"full IRI":                    "http://example.org/ExampleCredential",
+			"compact IRI":                 "ex:ExampleCredential",
+			"VerifiableCredential":        "VerifiableCredential",
+			"NutsAuthorizationCredential": "NutsAuthorizationCredential",
+			"NutsOrganizationCredential":  "NutsOrganizationCredential",
+		} {
+			t.Run(name, func(t *testing.T) {
+				authCfg := TestConfig()
+				// a valid entry doesn't make up for an invalid one
+				authCfg.RequesterIssuedCredentials = []string{"ExampleCredential", value}
+				i := testInstance(t, authCfg)
+				err := i.Configure(tlsServerConfig)
+				assert.ErrorContains(t, err, fmt.Sprintf("invalid auth.requesterissuedcredentials: '%s'", value))
+			})
+		}
 	})
 }
 

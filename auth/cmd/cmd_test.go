@@ -22,6 +22,8 @@ import (
 	"github.com/nuts-foundation/nuts-node/v5/auth"
 	"github.com/nuts-foundation/nuts-node/v5/core"
 	"github.com/stretchr/testify/require"
+	"os"
+	"path/filepath"
 	"sort"
 	"testing"
 
@@ -49,6 +51,7 @@ func TestFlagSet(t *testing.T) {
 		ConfAutoUpdateIrmaSchemas,
 		ConfIrmaSchemeManager,
 		ConfPublicURL,
+		ConfRequesterIssuedCredentials,
 	}, keys)
 }
 
@@ -69,4 +72,37 @@ func TestIrmaConfigInjection(t *testing.T) {
 	cfg := engine.Config().(*auth.Config)
 	assert.Equal(t, "irma-demo", cfg.Irma.SchemeManager)
 	assert.True(t, cfg.Irma.AutoUpdateSchemas)
+}
+
+func TestRequesterIssuedCredentialsConfigInjection(t *testing.T) {
+	load := func(t *testing.T) []string {
+		serverCfg := core.NewServerConfig()
+		serverCfg.Verbosity = "debug"
+		serverCfg.LoggerFormat = "text"
+		require.NoError(t, serverCfg.Load(FlagSet()))
+		engine := auth.Auth{}
+		require.NoError(t, serverCfg.InjectIntoEngine(&engine))
+		return engine.Config().(*auth.Config).RequesterIssuedCredentials
+	}
+
+	t.Run("default is empty", func(t *testing.T) {
+		assert.Empty(t, load(t))
+	})
+	t.Run("from YAML", func(t *testing.T) {
+		configFile := filepath.Join(t.TempDir(), "nuts.yaml")
+		require.NoError(t, os.WriteFile(configFile, []byte("auth:\n  requesterissuedcredentials:\n    - ExampleCredential\n    - OtherCredential\n"), 0600))
+		t.Setenv("NUTS_CONFIGFILE", configFile)
+
+		assert.Equal(t, []string{"ExampleCredential", "OtherCredential"}, load(t))
+	})
+	t.Run("from environment variable", func(t *testing.T) {
+		t.Setenv("NUTS_AUTH_REQUESTERISSUEDCREDENTIALS", "ExampleCredential,OtherCredential")
+
+		assert.Equal(t, []string{"ExampleCredential", "OtherCredential"}, load(t))
+	})
+	t.Run("from environment variable - single value", func(t *testing.T) {
+		t.Setenv("NUTS_AUTH_REQUESTERISSUEDCREDENTIALS", "ExampleCredential")
+
+		assert.Equal(t, []string{"ExampleCredential"}, load(t))
+	})
 }
