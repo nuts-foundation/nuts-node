@@ -7,6 +7,11 @@ on:
       - 'V*'
   pull_request:
 
+# cancel the run for a pull request if it's superseded by a new commit
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 # deny-all default; each job below grants only the scopes it needs
 permissions: {}
 

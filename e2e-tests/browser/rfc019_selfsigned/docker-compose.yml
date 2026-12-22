@@ -10,6 +10,8 @@ services:
       - "./config/node/nuts.yaml:/opt/nuts/nuts.yaml"
     healthcheck:
       interval: 1s # Make test run quicker by checking health status more often
+      start_period: 30s
+      start_interval: 1s # Docker uses this instead of interval during the start period
   chrome-headless-shell:
     image: chromedp/headless-shell:125.0.6422.142
     ports:
