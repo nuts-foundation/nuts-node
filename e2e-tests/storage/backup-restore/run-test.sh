@@ -3,6 +3,12 @@
 source ../../util.sh
 USER=$UID
 
+# hasNewBackups checks whether all backups are newer than the given file
+# Args: file to compare with
+function hasNewBackups() {
+  [ -n "$(find ./node-backup -name '*.db')" ] && [ -z "$(find ./node-backup -name '*.db' ! -newer "$1")" ]
+}
+
 echo "------------------------------------"
 echo "Cleaning up running Docker containers and volumes, and key material..."
 echo "------------------------------------"
@@ -45,7 +51,13 @@ unrevokedVC=$(readCredential "http://localhost:18081" "${unrevokedVC_ID}")
 echo "------------------------------------"
 echo "Making backups, then start with empty node..."
 echo "------------------------------------"
-sleep 1 # BBolt backup is made every second
+# Wait for 2 new backups of every store: the first one could have been started before the last change.
+MARKER=$(mktemp)
+for _ in 1 2; do
+  touch "$MARKER"
+  waitFor "new backups" 10 hasNewBackups "$MARKER"
+done
+rm "$MARKER"
 echo "Making backups and removing node data"
 docker compose stop
 # Copy files not in BBolt DB, so they can be restored. Then empty data dir.

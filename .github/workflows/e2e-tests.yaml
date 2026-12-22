@@ -12,13 +12,18 @@ on:
       - master
       - 'V*'
 
+# cancel the run for a pull request if it's superseded by a new commit
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 # deny-all default; each job below grants only the scopes it needs
 permissions: {}
 
 jobs:
   # Docs-only changes (docs/, markdown, rst) can't affect the e2e tests. Detected once here so the
   # (required) e2e-test job below can skip entirely on them: that keeps the check fast and avoids
-  # the cost of building/pushing images and running the full e2e suite for changes that can't have
+  # the cost of building an image and running the full e2e suite for changes that can't have
   # broken anything it tests. A job skipped via `if:` reports as a passing check, so this still
   # satisfies the required status check, unlike skipping the workflow itself via a trigger-level
   # path filter.
@@ -52,9 +57,11 @@ jobs:
     if: ${{ needs.changes.outputs.code == 'true' && (github.event.pull_request.merged || github.event.pull_request.head.repo.full_name == github.repository) }}
     permissions:
       contents: read
-      packages: write
 
     runs-on: ubuntu-latest
+    env:
+      # Same setting for the node and the browser tests, so the tests reuse the packages compiled for the node.
+      CGO_ENABLED: 0
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -68,50 +75,16 @@ jobs:
           go-version-file: 'go.mod'
           cache: false
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-
-      - name: Login to ghcr.io
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Setting git SHA to PR head
-        if: ${{ github.event_name == 'pull_request' }}
-        run: echo "SHA=${{ github.event.pull_request.head.sha }}" >> $GITHUB_ENV
-
-      - name: Setting git SHA to branch head
-        if: ${{ github.event_name != 'pull_request' }}
-        run: echo "SHA=${{ github.sha }}" >> $GITHUB_ENV
-
-      - name: Build and push
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          file: Dockerfile
-          platforms: linux/amd64
-          push: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
-          tags: ghcr.io/nuts-foundation/nuts-node-ci:${{ env.SHA }}
-          cache-from: type=gha,scope=e2e
-          cache-to: type=gha,scope=e2e,mode=max
+      # Compile on the runner instead of in the Dockerfile's builder stage: the browser tests then
+      # reuse the build cache. The build context named "builder" replaces that stage.
+      # The Dockerfile's own build is checked by the "Build Docker images" workflow.
+      - name: Build image
+        run: |
+          go build -ldflags="-w -s" -o "${RUNNER_TEMP}/builder/opt/nuts/nuts" .
+          docker buildx build --load --build-context builder="${RUNNER_TEMP}/builder" -t nuts-node-ci:e2e .
 
       - name: Run E2E tests
         run: |
             cd e2e-tests && \
-            find . -type f -name "docker-compose*.yml" | xargs -I{} sed -i "s~nutsfoundation/nuts-node:master~ghcr.io/nuts-foundation/nuts-node-ci:${SHA}~g" {} && \
-            find . -type f -name "run-test.sh" | xargs -I{} sed -i 's/docker-compose exec/docker-compose exec -T/g' {} && \
+            find . -type f -name "docker-compose*.yml" | xargs -I{} sed -i "s~nutsfoundation/nuts-node:master~nuts-node-ci:e2e~g" {} && \
             ./run-tests.sh
-
-      - name: package cleanup
-        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1
-        continue-on-error: true # action doesn't fail when this step fails
-        with:
-          owner: nuts-foundation
-          package: nuts-node-ci
-          token: ${{ secrets.GITHUB_TOKEN }}
-          keep-n-tagged: 3

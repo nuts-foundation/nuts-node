@@ -1,6 +1,7 @@
 services:
   jaeger:
     image: cr.jaegertracing.io/jaegertracing/jaeger:2.15.0
+    stop_grace_period: 0s # Jaeger does not stop within the default 10s
     ports:
       - "16686:16686"  # Jaeger API (used for trace verification)
     healthcheck:
@@ -20,3 +21,5 @@ services:
         condition: service_healthy
     healthcheck:
       interval: 1s # Make test run quicker by checking health status more often
+      start_period: 30s
+      start_interval: 1s # Docker uses this instead of interval during the start period

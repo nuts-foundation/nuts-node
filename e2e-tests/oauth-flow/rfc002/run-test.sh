@@ -62,6 +62,9 @@ fi
 echo Waiting for updates to be propagated on the network...
 waitForTXCount "NodeA" "http://localhost:18081/status/diagnostics" 5 10
 waitForTXCount "NodeB" "http://localhost:28081/status/diagnostics" 5 10
+# The credential is processed after its transaction is stored
+waitForDiagnostic "nodeA-backend" credential_count 1
+waitForDiagnostic "nodeB" credential_count 1
 
 # Vendor A must trust 'NutsOrganizationCredential's from Vendor B
 docker compose exec nodeA-backend nuts vcr trust "NutsOrganizationCredential" "${VENDOR_B_DID}"

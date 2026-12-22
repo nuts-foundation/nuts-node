@@ -10,3 +10,6 @@ auth:
     - dummy
 goldenhammer:
   enabled: false
+network:
+  v2:
+    gossipinterval: 500
