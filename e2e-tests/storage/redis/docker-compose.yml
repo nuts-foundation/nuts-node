@@ -1,6 +1,8 @@
 services:
   nodeA:
     image: "${IMAGE_NODE_A:-nutsfoundation/nuts-node:master}"
+    depends_on:
+      - redis
     environment:
       NUTS_CONFIGFILE: /opt/nuts/nuts.yaml
     ports:
@@ -11,8 +13,12 @@ services:
       - "../../tls-certs/truststore.pem:/opt/nuts/truststore.pem:ro"
     healthcheck:
       interval: 1s # Make test run quicker by checking health status more often
+      start_period: 30s
+      start_interval: 1s # Docker uses this instead of interval during the start period
   nodeB:
     image: "${IMAGE_NODE_B:-nutsfoundation/nuts-node:master}"
+    depends_on:
+      - redis
     environment:
       NUTS_CONFIGFILE: /opt/nuts/nuts.yaml
     ports:
@@ -23,6 +29,8 @@ services:
       - "../../tls-certs/truststore.pem:/opt/nuts/truststore.pem:ro"
     healthcheck:
       interval: 1s # Make test run quicker by checking health status more often
+      start_period: 30s
+      start_interval: 1s # Docker uses this instead of interval during the start period
   redis:
     image: redis:7
     command: redis-server

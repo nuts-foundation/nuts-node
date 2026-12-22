@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 source ../util.sh
 
+# hasRegistrationCount checks whether a node finds exactly the given number of care organization registrations
+# Args:    node HTTP address, number of registrations
+function hasRegistrationCount {
+  [ "$(curl -s --insecure "$1/internal/discovery/v1/dev:eOverdracht2023?credentialSubject.organization.name=Care*" | jq length)" == "$2" ]
+}
+
 # This test asserts the following:
 # - Clients update the Discovery Service
 # - Clients can register presentations on the Discovery Service
@@ -37,7 +43,7 @@ else
 fi
 
 RESPONSE=$(echo $RESPONSE | curl --insecure -s -X POST --data-binary @- http://localhost:28081/internal/vcr/v2/holder/${SUBJECT}/vc -H "Content-Type:application/json")
-if [[ $RESPONSE -eq "" ]]; then
+if [ -z "$RESPONSE" ]; then
   echo "VC stored in wallet"
 else
   echo "FAILED: Could not load NutsOrganizationCredential" 1>&2
@@ -56,8 +62,9 @@ else
   exitWithDockerLogs 1
 fi
 
-# Registration refresh interval is 500ms, wait some to make sure the registration is refreshed
-sleep 2
+# The client refreshes its registrations every 500ms
+waitFor "the Discovery Server to have 1 registrations" 10 hasRegistrationCount "http://localhost:18081" 1
+waitFor "the Discovery Client to have 1 registrations" 10 hasRegistrationCount "http://localhost:28081" 1
 
 echo "---------------------------------------"
 echo "Searching for care organization registration on Discovery Server..."
@@ -102,8 +109,9 @@ else
   exitWithDockerLogs 1
 fi
 
-# Registration refresh interval is 500ms, wait some to make sure the registration is refreshed
-sleep 2
+# The client refreshes its registrations every 500ms
+waitFor "the Discovery Server to have 0 registrations" 10 hasRegistrationCount "http://localhost:18081" 0
+waitFor "the Discovery Client to have 0 registrations" 10 hasRegistrationCount "http://localhost:28081" 0
 
 echo "---------------------------------------"
 echo "Searching for care organization registration on Discovery Server..."

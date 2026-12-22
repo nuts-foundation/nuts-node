@@ -11,8 +11,12 @@ services:
       - "../../../tls-certs/nodeA-certificate.pem:/opt/nuts/certificate-and-key.pem:ro"
     healthcheck:
       interval: 1s # Make test run quicker by checking health status more often
+      start_period: 30s
+      start_interval: 1s # Docker uses this instead of interval during the start period
   nodeA:
     image: haproxy
+    depends_on: # HAProxy exits if it can't resolve the name of its backend
+      - nodeA-backend
     volumes:
       - "./node-A/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"
       - "../../../tls-certs/nodeA-certificate.pem:/certificate.pem:ro"
@@ -29,3 +33,5 @@ services:
       - "../../../tls-certs/truststore.pem:/opt/nuts/truststore.pem:ro"
     healthcheck:
       interval: 1s # Make test run quicker by checking health status more often
+      start_period: 30s
+      start_interval: 1s # Docker uses this instead of interval during the start period

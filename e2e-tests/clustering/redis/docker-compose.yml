@@ -41,6 +41,10 @@ services:
       - "./sentinel/C:/redis/conf:rw"
   nodeA-backend:
     image: "${IMAGE_NODE_A:-nutsfoundation/nuts-node:master}"
+    depends_on:
+      - sentinelA
+      - sentinelB
+      - sentinelC
     ports:
       - "18081:8081"
     environment:
@@ -60,6 +64,8 @@ services:
       - "../shared/discovery:/nuts/discovery:ro"
     healthcheck:
       interval: 1s # Make test run quicker by checking health status more often
+      start_period: 30s
+      start_interval: 1s # Docker uses this instead of interval during the start period
   nodeA:
     image: nginx:1.25.1
     ports:
@@ -92,6 +98,8 @@ services:
       - "../shared/discovery:/nuts/discovery:ro"
     healthcheck:
       interval: 1s # Make test run quicker by checking health status more often
+      start_period: 30s
+      start_interval: 1s # Docker uses this instead of interval during the start period
   nodeB:
     image: nginx:1.25.1
     ports:

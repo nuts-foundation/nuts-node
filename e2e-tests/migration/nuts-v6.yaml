@@ -13,3 +13,6 @@ goldenhammer:
 http:
   internal:
     address: :8081
+network:
+  v2:
+    gossipinterval: 500

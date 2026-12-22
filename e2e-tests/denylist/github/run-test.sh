@@ -27,7 +27,7 @@ if [ $? -ne 0 ]; then
 	exitWithDockerLogs 1
 fi
 
-sleep 5
+waitFor "the denylist to be updated" 10 hasLogMessages denylist-nuts-node-github "Denylist updated successfully" 1
 
 # Simply to log this
 openssl version
@@ -36,6 +36,7 @@ echo "------------------------------------"
 echo "Connecting (github) with allowed cert.."
 echo "------------------------------------"
 for x in $(seq ${TEST_REPEAT_COUNT}); do
+	LOGGED=$(countLogMessages denylist-nuts-node-github "Validated certificate")
 	# Connect to the nuts-node with a valid client certificate
 	openssl s_client -connect localhost:15555 -cert ../client-allowed.crt -key ../client-allowed.key -CAfile ../truststore-development.pem -verify_return_error -tls1_2 < <(echo "Hello Nuts 🥜")
 	if [ $? -ne 0 ]; then
@@ -43,18 +44,15 @@ for x in $(seq ${TEST_REPEAT_COUNT}); do
 		exitWithDockerLogs 1
 	fi
 
-	# Check the logs have the right contents
-	docker logs denylist-nuts-node-github 2>&1 | tail -n1 | grep 'Validated certificate'
-	if [ $? -ne 0 ]; then
-		echo "ERROR: Failed to find certificate validation log message for nuts-node-github (tls v1.2)"
-		exitWithDockerLogs 1
-	fi
+	# Check that this connection was logged
+	waitFor "log message 'Validated certificate'" 10 hasLogMessages denylist-nuts-node-github "Validated certificate" $((LOGGED + 1))
 done
 
 echo "------------------------------------"
 echo "Connecting (github) with blocked cert (tls v1.2).."
 echo "------------------------------------"
 for x in $(seq ${TEST_REPEAT_COUNT}); do
+	LOGGED=$(countLogMessages denylist-nuts-node-github "Rejecting banned certificate")
 	# Connect to the nuts-node with a blocked client certificate
 	openssl s_client -connect localhost:15555 -cert ../client-blocked.crt -key ../client-blocked.key -CAfile ../truststore-development.pem -verify_return_error -tls1_2 < <(echo "Hello Nuts 🥜")
 	if [ $? -eq 0 ]; then
@@ -64,29 +62,22 @@ for x in $(seq ${TEST_REPEAT_COUNT}); do
 		echo "PASS: server rejected certificate as expected (tls v1.2)"
 	fi
 
-	# Check the logs have the right contents
-	docker logs denylist-nuts-node-github 2>&1 | tail -n1 | grep 'Rejecting banned certificate'
-	if [ $? -ne 0 ]; then
-		echo "ERROR: Failed to find certificate rejection log message for nuts-node-github (tls v1.2)"
-		exitWithDockerLogs 1
-	fi
+	# Check that this connection was logged
+	waitFor "log message 'Rejecting banned certificate'" 10 hasLogMessages denylist-nuts-node-github "Rejecting banned certificate" $((LOGGED + 1))
 done
 
 echo "------------------------------------"
 echo "Connecting (github) with blocked cert (tls v1.3).."
 echo "------------------------------------"
 for x in $(seq ${TEST_REPEAT_COUNT}); do
+	LOGGED=$(countLogMessages denylist-nuts-node-github "Rejecting banned certificate")
 	# Connect to the nuts-node with a blocked client certificate
 	openssl s_client -connect localhost:15555 -cert ../client-blocked.crt -key ../client-blocked.key -CAfile ../truststore-development.pem -verify_return_error -tls1_3 < <(echo "Hello Nuts 🥜")
 	# Ignore exit code from openssl with tls v1.3 because it is unreliable.
 	# Depend entirely on the log check below instead.
 
-	# Check the logs have the right contents
-	docker logs denylist-nuts-node-github 2>&1 | tail -n1 | grep 'Rejecting banned certificate'
-	if [ $? -ne 0 ]; then
-		echo "ERROR: Failed to find certificate rejection log message for nuts-node-github (tls v1.3)"
-		exitWithDockerLogs 1
-	fi
+	# Check that this connection was logged
+	waitFor "log message 'Rejecting banned certificate'" 10 hasLogMessages denylist-nuts-node-github "Rejecting banned certificate" $((LOGGED + 1))
 done
 
 echo "------------------------------------"

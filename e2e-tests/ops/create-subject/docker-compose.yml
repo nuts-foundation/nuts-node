@@ -1,7 +1,14 @@
 services:
   nodeA:
     image: "${IMAGE_NODE_A:-nutsfoundation/nuts-node:master}"
+    environment:
+      NUTS_URL: http://nodeA
+      NUTS_STRICTMODE: "false"
+      NUTS_HTTP_INTERNAL_ADDRESS: :8081
+      NUTS_AUTH_CONTRACTVALIDATORS: dummy # prevents downloading the IRMA schemes at startup
     ports:
       - "18081:8081"
     healthcheck:
       interval: 1s # Make test run quicker by checking health status more often
+      start_period: 30s
+      start_interval: 1s # Docker uses this instead of interval during the start period

@@ -34,7 +34,7 @@ else
 fi
 
 RESPONSE=$(echo $RESPONSE | curl -X POST --data-binary @- http://localhost:28081/internal/vcr/v2/holder/subjectB/vc -H "Content-Type:application/json")
-if echo $RESPONSE == ""; then
+if [ -z "$RESPONSE" ]; then
   echo "VC stored in wallet"
 else
   echo "FAILED: Could not load NutsOrganizationCredential in node-B wallet" 1>&2
