@@ -9,6 +9,8 @@ services:
       - "./node-A/nuts.yaml:/opt/nuts/nuts.yaml:ro"
     healthcheck:
       interval: 1s # Make test run quicker by checking health status more often
+      start_period: 30s
+      start_interval: 1s # Docker uses this instead of interval during the start period
   nodeB:
     image: "${IMAGE_NODE_B:-nutsfoundation/nuts-node:master}"
     environment:
@@ -19,6 +21,8 @@ services:
       - "./node-B/nuts.yaml:/opt/nuts/nuts.yaml:ro"
     healthcheck:
       interval: 1s # Make test run quicker by checking health status more often
+      start_period: 30s
+      start_interval: 1s # Docker uses this instead of interval during the start period
   nodeC:
     image: "${IMAGE_NODE_A:-nutsfoundation/nuts-node:master}"
     environment:
@@ -29,6 +33,8 @@ services:
       - "./node-C/nuts.yaml:/opt/nuts/nuts.yaml:ro"
     healthcheck:
       interval: 1s # Make test run quicker by checking health status more often
+      start_period: 30s
+      start_interval: 1s # Docker uses this instead of interval during the start period
   nodeD:
     image: "${IMAGE_NODE_B:-nutsfoundation/nuts-node:master}"
     environment:
@@ -39,3 +45,5 @@ services:
       - "./node-D/nuts.yaml:/opt/nuts/nuts.yaml:ro"
     healthcheck:
       interval: 1s # Make test run quicker by checking health status more often
+      start_period: 30s
+      start_interval: 1s # Docker uses this instead of interval during the start period

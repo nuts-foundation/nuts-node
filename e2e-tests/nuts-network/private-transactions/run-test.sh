@@ -21,31 +21,19 @@ function searchAuthCredentials() {
   }' | curl -s -X POST "$1/internal/vcr/v2/search" -H "Content-Type: application/json" --data-binary @-
 }
 
+# hasAuthCredentialCount checks whether the credential search on a node returns the expected number of
+# NutsAuthorizationCredentials.
+# Args: node URL, expected number of credentials
+function hasAuthCredentialCount() {
+  [ "$(searchAuthCredentials "$1" | jq ".verifiableCredentials | length")" == "$2" ]
+}
+
 # waitForAuthCredentialCount polls the credential search on a node until it returns the expected number of
 # NutsAuthorizationCredentials. The transaction count reaching its expected value only means the transaction is
 # stored: the VCR applies the credential or revocation afterwards through an asynchronous subscriber.
 # Args: service name, node URL, expected number of credentials, timeout in seconds
 function waitForAuthCredentialCount() {
-  local service_name=$1
-  local url=$2
-  local expected=$3
-  local timeout=$4
-  local count=""
-  printf "Waiting for service '%s' to return %s NutsAuthorizationCredentials" "$service_name" "$expected"
-  local retry=0
-  while [ $retry -lt $timeout ]; do
-    count=$(searchAuthCredentials "$url" | jq ".verifiableCredentials | length")
-    if [ "$count" == "$expected" ]; then
-      echo ""
-      return 0
-    fi
-    printf "."
-    sleep 1
-    retry=$((retry+1))
-  done
-  echo ""
-  echo "FAILED: Service '$service_name' returned ${count:-no} NutsAuthorizationCredentials after ${timeout} seconds, expected $expected"
-  exitWithDockerLogs 1
+  waitFor "service '$1' to return $3 NutsAuthorizationCredentials" "$4" hasAuthCredentialCount "$2" "$3"
 }
 
 echo "------------------------------------"
