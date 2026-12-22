@@ -22,17 +22,23 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
 	ssi "github.com/nuts-foundation/go-did"
+	"github.com/nuts-foundation/go-did/did"
 	"github.com/nuts-foundation/go-did/vc"
+	"github.com/nuts-foundation/nuts-node/v5/audit"
 	"github.com/nuts-foundation/nuts-node/v5/auth/contract"
 	"github.com/nuts-foundation/nuts-node/v5/auth/services"
 	irmaService "github.com/nuts-foundation/nuts-node/v5/auth/services/irma"
 	"github.com/nuts-foundation/nuts-node/v5/crypto"
+	"github.com/nuts-foundation/nuts-node/v5/crypto/util"
 	"github.com/nuts-foundation/nuts-node/v5/jsonld"
 	"github.com/nuts-foundation/nuts-node/v5/vcr"
+	"github.com/nuts-foundation/nuts-node/v5/vcr/credential"
+	"github.com/nuts-foundation/nuts-node/v5/vcr/verifier"
 	"github.com/nuts-foundation/nuts-node/v5/vdr"
 	"github.com/nuts-foundation/nuts-node/v5/vdr/didservice"
 	"github.com/nuts-foundation/nuts-node/v5/vdr/didstore"
@@ -298,6 +304,163 @@ func TestContract_Configure(t *testing.T) {
 		}
 
 		assert.NoError(t, c.Configure())
+	})
+}
+
+func TestContract_PatientMeans(t *testing.T) {
+	const language, version = contract.Language("NL"), contract.Version("v1")
+	const patientContract = "NL:PatientLogin:v1 Ik verklaar gegevens op te halen namens CareBears te Caretown. Deze verklaring is geldig van vrijdag, 14 april 2023 13:30:00 tot zaterdag, 15 april 2023 13:30:00."
+	const practitionerContract = "NL:BehandelaarLogin:v3 Hierbij verklaar ik te handelen in naam van CareBears te Caretown. Deze verklaring is geldig van vrijdag, 14 april 2023 13:30:00 tot zaterdag, 15 april 2023 13:30:00."
+	organization := did.MustParseDID("did:nuts:8NYzfsndZJHh6GqzKiSBpyERrFxuX64z6tE5raa7nEjm")
+	patientParams := map[string]interface{}{
+		"referringOrganization": organization.String(),
+		"patient": map[string]interface{}{
+			"identifier": "123",
+			"initials":   "P",
+			"familyName": "Tient",
+		},
+	}
+	employeeParams := map[string]interface{}{
+		"employer": organization.String(),
+		"employee": map[string]interface{}{
+			"identifier": "user@example.com",
+			"initials":   "T",
+			"familyName": "Tester",
+		},
+	}
+	newNotary := func(t *testing.T, vcrInstance vcr.VCR, contractValidators ...string) services.ContractNotary {
+		instance := NewNotary(Config{PublicURL: "http://localhost", ContractValidators: contractValidators}, vcrInstance, nil, nil, nil, nil)
+		require.NoError(t, instance.Configure())
+		return instance
+	}
+
+	t.Run("disabled", func(t *testing.T) {
+		instance := newNotary(t, nil, "employeeid", "dummy")
+
+		assert.Nil(t, instance.ContractTemplate("PatientLogin", language, version))
+		_, err := instance.CreateSigningSession(services.CreateSessionRequest{SigningMeans: "patientid", Message: patientContract, Params: patientParams})
+		assert.ErrorIs(t, err, ErrUnknownSigningMeans)
+		_, err = instance.VerifyVP(vc.VerifiablePresentation{Type: []ssi.URI{ssi.MustParseURI("NutsPatientPresentation")}}, nil)
+		assert.EqualError(t, err, "unknown VerifiablePresentation type: NutsPatientPresentation")
+	})
+
+	t.Run("enabled", func(t *testing.T) {
+		instance := newNotary(t, nil, "employeeid", "patientid")
+
+		assert.NotNil(t, instance.ContractTemplate("PatientLogin", language, version))
+		assert.NotNil(t, instance.ContractTemplate("BehandelaarLogin", language, "v3"))
+		assert.Nil(t, instance.ContractTemplate("Unknown", language, version))
+		_, err := instance.CreateSigningSession(services.CreateSessionRequest{SigningMeans: "patientid", Message: patientContract, Params: patientParams})
+		assert.NoError(t, err)
+	})
+
+	t.Run("enabled - patient means can't sign other contracts", func(t *testing.T) {
+		instance := newNotary(t, nil, "employeeid", "patientid")
+
+		_, err := instance.CreateSigningSession(services.CreateSessionRequest{SigningMeans: "patientid", Message: practitionerContract, Params: patientParams})
+
+		assert.EqualError(t, err, "could not find contract template for language 'NL', type 'BehandelaarLogin' and version 'v3'")
+	})
+
+	t.Run("enabled - other means can't sign a patient contract", func(t *testing.T) {
+		instance := newNotary(t, nil, "employeeid", "dummy", "patientid")
+
+		for _, means := range []string{"employeeid", "dummy"} {
+			_, err := instance.CreateSigningSession(services.CreateSessionRequest{SigningMeans: means, Message: practitionerContract, Params: employeeParams})
+			assert.NoError(t, err)
+			_, err = instance.CreateSigningSession(services.CreateSessionRequest{SigningMeans: means, Message: patientContract, Params: employeeParams})
+			assert.EqualError(t, err, "could not find contract template for language 'NL', type 'PatientLogin' and version 'v1'")
+		}
+	})
+
+	t.Run("enabled - employee presentation with a patient contract is invalid", func(t *testing.T) {
+		data, err := os.ReadFile("../selfsigned/test/vp.json")
+		require.NoError(t, err)
+		vp := vc.VerifiablePresentation{}
+		require.NoError(t, json.Unmarshal(data, &vp))
+		vp.Proof[0].(map[string]interface{})["challenge"] = patientContract
+		ctrl := gomock.NewController(t)
+		mockVCR := vcr.NewMockVCR(ctrl)
+		mockVerifier := verifier.NewMockVerifier(ctrl)
+		mockVCR.EXPECT().Verifier().Return(mockVerifier)
+		mockVerifier.EXPECT().VerifyVP(vp, true, true, nil).Return(vp.VerifiableCredential, nil)
+		mockVCR.EXPECT().Search(gomock.Any(), gomock.Any(), false, nil).Return(vp.VerifiableCredential, nil)
+
+		result, err := newNotary(t, mockVCR, "employeeid", "patientid").VerifyVP(vp, nil)
+
+		require.NoError(t, err)
+		assert.Equal(t, contract.Invalid, result.Validity())
+		assert.Equal(t, "could not find contract template for language 'NL', type 'PatientLogin' and version 'v1'", result.Reason())
+	})
+
+	t.Run("enabled - draw up, sign and verify", func(t *testing.T) {
+		ctx := audit.TestContext()
+		keyStorage := crypto.NewMemoryStorage()
+		keyStore := crypto.NewTestCryptoInstance(keyStorage)
+		vcrContext := vcr.NewTestVCRContext(t, keyStore)
+		// Set up the organization: DID document, private key and organization credential
+		didDocument := did.Document{}
+		data, err := os.ReadFile("../selfsigned/test/diddocument.json")
+		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal(data, &didDocument))
+		tx := didstore.TestTransaction(didDocument)
+		tx.SigningTime = time.Now().Add(-time.Hour)
+		require.NoError(t, vcrContext.DIDStore.Add(didDocument, tx))
+		data, err = os.ReadFile("../selfsigned/test/private.pem")
+		require.NoError(t, err)
+		privateKey, err := util.PemToPrivateKey(data)
+		require.NoError(t, err)
+		require.NoError(t, keyStorage.SavePrivateKey(ctx, didDocument.VerificationMethod[0].ID.String(), privateKey))
+		organizationCredential, err := vcrContext.VCR.Issuer().Issue(ctx, vc.VerifiableCredential{
+			Context: []ssi.URI{credential.NutsV1ContextURI},
+			Type:    []ssi.URI{ssi.MustParseURI("NutsOrganizationCredential")},
+			Issuer:  organization.URI(),
+			CredentialSubject: []interface{}{credential.NutsOrganizationCredentialSubject{
+				ID:           organization.String(),
+				Organization: map[string]string{"name": "CareBears", "city": "Caretown"},
+			}},
+		}, false, false)
+		require.NoError(t, err)
+		require.NoError(t, vcrContext.VCR.StoreCredential(*organizationCredential, nil))
+		instance := NewNotary(Config{ContractValidators: []string{"patientid"}, ContractValidity: time.Hour},
+			vcrContext.VCR, vcrContext.KeyResolver, keyStore, jsonld.NewTestJSONLDManager(t), nil)
+		require.NoError(t, instance.Configure())
+
+		// Draw up
+		template := instance.ContractTemplate("PatientLogin", language, version)
+		require.NotNil(t, template)
+		drawnUpContract, err := instance.DrawUpContract(ctx, *template, organization, time.Now(), 0, nil)
+		require.NoError(t, err)
+		assert.Contains(t, drawnUpContract.RawContractText, "NL:PatientLogin:v1 Ik verklaar gegevens op te halen namens CareBears te Caretown.")
+
+		// Sign
+		session, err := instance.CreateSigningSession(services.CreateSessionRequest{
+			SigningMeans: "patientid",
+			Message:      drawnUpContract.RawContractText,
+			Params:       patientParams,
+		})
+		require.NoError(t, err)
+		status, err := instance.SigningSessionStatus(ctx, session.SessionID())
+		require.NoError(t, err)
+		assert.Equal(t, "completed", status.Status())
+		vp, err := status.VerifiablePresentation()
+		require.NoError(t, err)
+		require.NotNil(t, vp)
+
+		// Verify, after sending it to another node
+		data, err = json.Marshal(vp)
+		require.NoError(t, err)
+		receivedVP := vc.VerifiablePresentation{}
+		require.NoError(t, json.Unmarshal(data, &receivedVP))
+		result, err := instance.VerifyVP(receivedVP, nil)
+		require.NoError(t, err)
+		assert.Empty(t, result.Reason())
+		assert.Equal(t, contract.Valid, result.Validity())
+		assert.Equal(t, "NutsPatientPresentation", result.VPType())
+		assert.Equal(t, "CareBears", result.ContractAttribute(contract.LegalEntityAttr))
+		assert.Equal(t, "Caretown", result.ContractAttribute(contract.LegalEntityCityAttr))
+		assert.Equal(t, "123", result.DisclosedAttribute(services.UsernameClaim))
+		assert.Equal(t, "patient", result.DisclosedAttribute(services.UserRoleClaim))
 	})
 }
 

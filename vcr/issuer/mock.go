@@ -144,6 +144,21 @@ func (mr *MockIssuerMockRecorder) Issue(ctx, unsignedCredential, publish, public
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Issue", reflect.TypeOf((*MockIssuer)(nil).Issue), ctx, unsignedCredential, publish, public)
 }
 
+// IssueUnstored mocks base method.
+func (m *MockIssuer) IssueUnstored(ctx context.Context, unsignedCredential vc.VerifiableCredential) (*vc.VerifiableCredential, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "IssueUnstored", ctx, unsignedCredential)
+	ret0, _ := ret[0].(*vc.VerifiableCredential)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// IssueUnstored indicates an expected call of IssueUnstored.
+func (mr *MockIssuerMockRecorder) IssueUnstored(ctx, unsignedCredential interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IssueUnstored", reflect.TypeOf((*MockIssuer)(nil).IssueUnstored), ctx, unsignedCredential)
+}
+
 // Revoke mocks base method.
 func (m *MockIssuer) Revoke(ctx context.Context, credentialID ssi.URI) (*credential.Revocation, error) {
 	m.ctrl.T.Helper()

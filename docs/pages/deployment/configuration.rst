@@ -89,6 +89,64 @@ and the ``internalratelimiter`` is always on.
 
 Interacting with remote Nuts nodes requires HTTPS: it will refuse to connect to plain HTTP endpoints when in strict mode.
 
+Signing means
+*************
+
+``auth.contractvalidators`` lists the means with which a user can sign a login contract, and of which this node verifies the resulting presentations.
+A configured list replaces the default list, so include every means you want to use.
+
+The following means are supported:
+
+- ``irma``: the user signs with the IRMA/Yivi app. Enabled by default.
+- ``uzi``: verifies presentations signed with an UZI card. Enabled by default.
+- ``employeeid``: the care organization declares the identity of its employee, who confirms the contract on a web page of the Nuts node. Enabled by default.
+- ``patientid``: the care organization declares the identity of a patient. Deprecated, disabled by default.
+- ``dummy``: for development and testing only, ignored in strict mode. Enabled by default.
+
+Patient login
+=============
+
+.. warning::
+
+    The ``patientid`` means is deprecated. It only exists for existing integrations. Don't use it for new ones: it can be removed in a future version, without a replacement.
+
+With the ``patientid`` means, an application can request an access token on behalf of a patient.
+To enable it, add it to the list:
+
+.. code-block:: yaml
+
+    auth:
+      contractvalidators:
+        - irma
+        - uzi
+        - employeeid
+        - patientid
+
+Both the node that creates the presentation and the node that verifies it need to support and enable this means.
+
+The means only accepts contracts of type ``PatientLogin`` (language ``NL``, version ``v1``), and these contracts can't be signed with any other means.
+Specify the version when requesting or drawing up the contract. The contract is not available when the means is disabled.
+
+There is no confirmation page: the application must let the patient accept the contract before it starts the signing session.
+The session is ``completed`` immediately, and the presentation is returned when the session status is requested.
+This can be done once, within 10 minutes after starting the session. After that the session no longer exists.
+A signing session requires the following ``params``, which must all be non-empty strings:
+
+.. code-block:: json
+
+    {
+      "referringOrganization": "did:nuts:...",
+      "patient": {
+        "identifier": "...",
+        "initials": "J",
+        "familyName": "van Dijk"
+      }
+    }
+
+``referringOrganization`` is the DID of the care organization, which must be managed by the node.
+It issues a ``NutsPatientCredential`` to itself that is valid for 24 hours. The credential isn't stored by the issuing node, and isn't published on the network.
+When an access token is introspected, the user role is ``patient`` and the assurance level is ``low``.
+
 .. _node-http-services-baseurl:
 
 Registering ``node-http-services-baseurl``

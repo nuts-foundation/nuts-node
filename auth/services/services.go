@@ -49,6 +49,10 @@ type VPProofValueParser interface {
 type ContractNotary interface {
 	contract.VPVerifier
 
+	// ContractTemplate returns the template with the given type, language and version, or nil if it doesn't exist.
+	// Some templates only exist when the means they belong to is enabled.
+	ContractTemplate(contractType contract.Type, language contract.Language, version contract.Version) *contract.Template
+
 	// DrawUpContract draws up a contract from a template and returns a Contract which than can be signed by the user.
 	DrawUpContract(ctx context.Context, template contract.Template, orgID did.DID, validFrom time.Time, validDuration time.Duration, organizationCredential *vc.VerifiableCredential) (*contract.Contract, error)
 

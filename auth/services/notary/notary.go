@@ -35,6 +35,7 @@ import (
 	"github.com/nuts-foundation/nuts-node/v5/auth/services"
 	"github.com/nuts-foundation/nuts-node/v5/auth/services/dummy"
 	"github.com/nuts-foundation/nuts-node/v5/auth/services/irma"
+	"github.com/nuts-foundation/nuts-node/v5/auth/services/patient"
 	"github.com/nuts-foundation/nuts-node/v5/auth/services/selfsigned"
 	"github.com/nuts-foundation/nuts-node/v5/auth/services/uzi"
 	"github.com/nuts-foundation/nuts-node/v5/auth/services/x509"
@@ -100,6 +101,18 @@ func NewNotary(config Config, vcr vcr.VCR, keyResolver types.KeyResolver, keySto
 		contractTemplateStore: contract.StandardContractTemplates,
 		pkiValidator:          pkiValidator,
 	}
+}
+
+// ContractTemplate returns the template with the given type, language and version, or nil if it doesn't exist.
+// The templates of the patient means are only returned when that means is enabled.
+func (n *notary) ContractTemplate(contractType contract.Type, language contract.Language, version contract.Version) *contract.Template {
+	if template := n.contractTemplateStore.Get(contractType, language, version); template != nil {
+		return template
+	}
+	if _, enabled := n.signers[patient.ContractFormat]; enabled {
+		return patient.ContractTemplates.Get(contractType, language, version)
+	}
+	return nil
 }
 
 // DrawUpContract accepts a template and fills in the Party, validFrom time and its duration.
@@ -211,6 +224,11 @@ func (n *notary) Configure() error {
 		n.signers[selfsigned.ContractFormat] = es
 	}
 
+	if n.config.hasContractValidator(patient.ContractFormat) {
+		n.verifiers[patient.VerifiablePresentationType] = patient.NewValidator(n.vcr)
+		n.signers[patient.ContractFormat] = patient.NewSigner(n.vcr)
+	}
+
 	return nil
 }
 
@@ -275,8 +293,14 @@ func (n *notary) CreateSigningSession(sessionRequest services.CreateSessionReque
 		return nil, ErrUnknownSigningMeans
 	}
 
+	// The patient means has its own contracts, which can't be signed with the other means and vice versa.
+	templates := n.contractTemplateStore
+	if sessionRequest.SigningMeans == patient.ContractFormat {
+		templates = patient.ContractTemplates
+	}
+
 	// Get the contract by trying to parse the rawContractText
-	c, err := contract.ParseContractString(sessionRequest.Message, n.contractTemplateStore)
+	c, err := contract.ParseContractString(sessionRequest.Message, templates)
 	if err != nil {
 		return nil, err
 	}

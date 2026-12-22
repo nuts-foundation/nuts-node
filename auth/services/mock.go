@@ -157,6 +157,20 @@ func (mr *MockContractNotaryMockRecorder) Configure() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Configure", reflect.TypeOf((*MockContractNotary)(nil).Configure))
 }
 
+// ContractTemplate mocks base method.
+func (m *MockContractNotary) ContractTemplate(contractType contract.Type, language contract.Language, version contract.Version) *contract.Template {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ContractTemplate", contractType, language, version)
+	ret0, _ := ret[0].(*contract.Template)
+	return ret0
+}
+
+// ContractTemplate indicates an expected call of ContractTemplate.
+func (mr *MockContractNotaryMockRecorder) ContractTemplate(contractType, language, version interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ContractTemplate", reflect.TypeOf((*MockContractNotary)(nil).ContractTemplate), contractType, language, version)
+}
+
 // CreateSigningSession mocks base method.
 func (m *MockContractNotary) CreateSigningSession(sessionRequest CreateSessionRequest) (contract.SessionPointer, error) {
 	m.ctrl.T.Helper()
