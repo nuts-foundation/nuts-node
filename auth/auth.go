@@ -23,6 +23,7 @@ import (
 	"path"
 	"time"
 
+	"github.com/nuts-foundation/nuts-node/v5/auth/log"
 	"github.com/nuts-foundation/nuts-node/v5/auth/services"
 	"github.com/nuts-foundation/nuts-node/v5/auth/services/notary"
 	"github.com/nuts-foundation/nuts-node/v5/auth/services/oauth"
@@ -112,6 +113,13 @@ func (auth *Auth) Configure(config core.ServerConfig) error {
 		return ErrMissingPublicURL
 	}
 
+	if err := auth.config.validateRequesterIssuedCredentials(); err != nil {
+		return err
+	}
+	if len(auth.config.RequesterIssuedCredentials) > 0 {
+		log.Logger().Warn("Deprecated: `auth.requesterissuedcredentials` only exists for existing integrations and isn't supported in v6")
+	}
+
 	auth.contractNotary = notary.NewNotary(notary.Config{
 		PublicURL:             auth.config.PublicURL,
 		IrmaConfigPath:        path.Join(config.Datadir, "irma"),
@@ -138,7 +146,7 @@ func (auth *Auth) Configure(config core.ServerConfig) error {
 
 	accessTokenLifeSpan := time.Duration(auth.config.AccessTokenLifeSpan) * time.Second
 	auth.authzServer = oauth.NewAuthorizationServer(auth.registry, auth.vcr, auth.vcr.Verifier(), auth.serviceResolver,
-		auth.keyStore, auth.contractNotary, auth.jsonldManager, accessTokenLifeSpan)
+		auth.keyStore, auth.contractNotary, auth.jsonldManager, accessTokenLifeSpan, auth.config.RequesterIssuedCredentials)
 	auth.relyingParty = oauth.NewRelyingParty(auth.registry, auth.serviceResolver,
 		auth.keyStore, time.Duration(auth.config.HTTPTimeout)*time.Second, tlsConfig)
 

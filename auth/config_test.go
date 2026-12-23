@@ -28,4 +28,5 @@ func TestDefaultConfig(t *testing.T) {
 	b := DefaultConfig()
 	assert.Equal(t, a, b)
 	assert.NotSame(t, &a, &b)
+	assert.Empty(t, a.RequesterIssuedCredentials)
 }

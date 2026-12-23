@@ -19,11 +19,15 @@
 package auth
 
 import (
+	"fmt"
 	"github.com/nuts-foundation/nuts-node/v5/crypto"
 	"github.com/nuts-foundation/nuts-node/v5/pki"
 	"github.com/nuts-foundation/nuts-node/v5/vcr"
 	"github.com/nuts-foundation/nuts-node/v5/vdr/didstore"
+	"github.com/sirupsen/logrus"
+	logTest "github.com/sirupsen/logrus/hooks/test"
 	"go.uber.org/mock/gomock"
+	"reflect"
 	"testing"
 
 	"github.com/nuts-foundation/nuts-node/v5/core"
@@ -102,6 +106,73 @@ func TestAuth_Configure(t *testing.T) {
 		err := i.Configure(tlsServerConfig)
 		assert.ErrorIs(t, err, assert.AnError)
 	})
+
+	t.Run("ok - requester issued credentials", func(t *testing.T) {
+		authCfg := TestConfig()
+		authCfg.RequesterIssuedCredentials = []string{"ExampleCredential", "Other-Example_Credential2"}
+		i := testInstance(t, authCfg)
+		logHook := captureLogs(t)
+
+		require.NoError(t, i.Configure(tlsServerConfig))
+
+		// The authorization server doesn't expose the list, so read its field to check that the setting is passed on.
+		listed := reflect.ValueOf(i.AuthzServer()).Elem().FieldByName("requesterIssuedCredentials")
+		assert.Equal(t, "[ExampleCredential Other-Example_Credential2]", fmt.Sprint(listed))
+		assert.Contains(t, logMessages(logHook), requesterIssuedCredentialsWarning)
+	})
+
+	t.Run("ok - no deprecation warning without requester issued credentials", func(t *testing.T) {
+		i := testInstance(t, TestConfig())
+		logHook := captureLogs(t)
+
+		require.NoError(t, i.Configure(tlsServerConfig))
+
+		assert.NotContains(t, logMessages(logHook), requesterIssuedCredentialsWarning)
+	})
+
+	t.Run("error - invalid requester issued credentials", func(t *testing.T) {
+		for name, value := range map[string]string{
+			"empty":                       "",
+			"blank":                       " ",
+			"surrounding whitespace":      " ExampleCredential",
+			"wildcard":                    "*",
+			"full IRI":                    "http://example.org/ExampleCredential",
+			"compact IRI":                 "ex:ExampleCredential",
+			"VerifiableCredential":        "VerifiableCredential",
+			"NutsAuthorizationCredential": "NutsAuthorizationCredential",
+			"NutsOrganizationCredential":  "NutsOrganizationCredential",
+		} {
+			t.Run(name, func(t *testing.T) {
+				authCfg := TestConfig()
+				// a valid entry doesn't make up for an invalid one
+				authCfg.RequesterIssuedCredentials = []string{"ExampleCredential", value}
+				i := testInstance(t, authCfg)
+				err := i.Configure(tlsServerConfig)
+				assert.ErrorContains(t, err, fmt.Sprintf("invalid auth.requesterissuedcredentials: '%s'", value))
+			})
+		}
+	})
+}
+
+const requesterIssuedCredentialsWarning = "Deprecated: `auth.requesterissuedcredentials` only exists for existing integrations and isn't supported in v6"
+
+// captureLogs records what is logged during the test.
+func captureLogs(t *testing.T) *logTest.Hook {
+	hook := new(logTest.Hook)
+	previous := logrus.StandardLogger().ReplaceHooks(logrus.LevelHooks{})
+	logrus.AddHook(hook)
+	t.Cleanup(func() {
+		logrus.StandardLogger().ReplaceHooks(previous)
+	})
+	return hook
+}
+
+func logMessages(hook *logTest.Hook) []string {
+	var messages []string
+	for _, entry := range hook.AllEntries() {
+		messages = append(messages, entry.Message)
+	}
+	return messages
 }
 
 func TestAuth_Name(t *testing.T) {

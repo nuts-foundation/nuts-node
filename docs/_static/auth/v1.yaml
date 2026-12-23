@@ -677,6 +677,9 @@ components:
           items:
             type: string
             description: credential ID as string
+          description: |
+            IDs of the credentials in the access token request. It can contain credentials that the authorizer doesn't have, or of which it doesn't trust the issuer.
+            Use `resolvedVCs` to base a decision on a credential.
         resolvedVCs:
           type: array
           items:

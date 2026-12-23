@@ -275,8 +275,11 @@ type TokenIntrospectionResponse struct {
 	UserRole *string `json:"user_role,omitempty"`
 
 	// Username Identifier uniquely identifying the End-User's account in the issuing system.
-	Username *string   `json:"username,omitempty"`
-	Vcs      *[]string `json:"vcs,omitempty"`
+	Username *string `json:"username,omitempty"`
+
+	// Vcs IDs of the credentials in the access token request. It can contain credentials that the authorizer doesn't have, or of which it doesn't trust the issuer.
+	// Use `resolvedVCs` to base a decision on a credential.
+	Vcs *[]string `json:"vcs,omitempty"`
 }
 
 // TokenIntrospectionResponseAssuranceLevel Assurance level of the identity of the End-User.
